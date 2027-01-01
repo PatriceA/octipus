@@ -317,7 +317,8 @@ const QUEUES: &[(&str, &str)] = &[
     ),
     (
         "open transactions",
-        "SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'
+        "SELECT count(*) FROM pg_stat_activity
+          WHERE datname = current_database() AND state LIKE 'idle in transaction%'
             AND state_change < now() - interval '30 seconds'",
     ),
 ];

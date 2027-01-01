@@ -13,6 +13,9 @@ use sqlx::PgPool;
 #[path = "../../../octipus-db/tests/common/reaper.rs"]
 mod reaper;
 pub use reaper::Reaper;
+#[path = "../../../octipus-db/tests/common/shared.rs"]
+mod shared;
+use shared::SharedDb;
 
 pub const PASSWORD: &str = "test-only";
 
@@ -43,7 +46,8 @@ pub fn docker(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-pub struct Pg(pub String, Option<Reaper>);
+/// The container's name (empty for a database on the shared server).
+pub struct Pg(pub String, Option<Reaper>, Option<SharedDb>);
 
 impl Drop for Pg {
     fn drop(&mut self) {
@@ -53,11 +57,19 @@ impl Drop for Pg {
     }
 }
 
+/// A migrated database on the run's shared server; [`SharedDb`] says who may
+/// not use it and takes [`start_pg_on`].
 pub async fn start_pg() -> (Pg, String, PgPool) {
-    start_pg_on("").await
+    let Some(db) = SharedDb::create() else {
+        return start_pg_on("").await;
+    };
+    let url = db.url.clone();
+    let pool = PgPool::connect(&url).await.unwrap();
+    (Pg(String::new(), None, Some(db)), url, pool)
 }
 
-/// On this port of the host, which it keeps when it restarts.
+/// In a container of its own, on this port of the host (`""`: any), which it
+/// keeps when it restarts.
 pub async fn start_pg_on(port: &str) -> (Pg, String, PgPool) {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let name = format!(
@@ -87,7 +99,7 @@ pub async fn start_pg_on(port: &str) -> (Pg, String, PgPool) {
         &format!("127.0.0.1:{port}:5432"),
         "pgvector/pgvector:pg18-trixie",
     ]);
-    let pg = Pg(name, Some(reaper));
+    let pg = Pg(name, Some(reaper), None);
     let port = docker(&["port", &pg.0, "5432/tcp"]);
     let port = port
         .lines()

@@ -17,10 +17,31 @@ Run the following from `rust/` with the pinned Rust 1.101.0 toolchain and
 cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo deny check
-cargo nextest run --workspace --no-fail-fast
+scripts/test.sh changed
 ```
 
-For a targeted run, use `cargo nextest run -p octipus-api`. See the
+`scripts/test.sh` builds the same crates and features every time and chooses
+only which tests run, so switching between its modes compiles nothing twice:
+
+| Command | Runs |
+|---|---|
+| `scripts/test.sh changed` | the crates changed since `origin/main` |
+| `scripts/test.sh 'test(/^agent_tools::/)'` | what a [nextest filter](https://nexte.st/docs/filtersets/) matches |
+| `scripts/test.sh all` | everything, with CI's arguments |
+
+`changed` leaves out the crates that use a changed crate, and tests elsewhere
+that read a changed file by its path. CI runs every test
+on each push, so run `all` yourself only for a change that reaches far. When a
+test fails only in a full run, run that test again, not all of them.
+
+nextest starts one Postgres for the whole run
+([`test-postgres.sh`](../rust/scripts/test-postgres.sh)), and each database test
+gets a migrated database of its own on it: `start_pg()` or `Pg::migrated()`.
+A test that stops or configures the server, creates roles, needs a database by
+name, or looks at the sessions or locks of the whole server takes a container
+of its own: `start_pg_on("")` or `Pg::start()`.
+
+See the
 [nextest configuration](../rust/.config/nextest.toml) and the
 [CI workflow](../.github/workflows/ci.yml). CI runs the lint checks in one
 job and partitions the workspace tests across four nextest jobs. The
@@ -33,11 +54,8 @@ The desktop app is compiled for Linux and Windows on every pull request. The
 else that may break it, such as a new Rust version.
 
 CI runs the tests through [`without-node.sh`](../rust/scripts/without-node.sh),
-which fails if a test starts Node, npm or a similar program:
-
-```bash
-scripts/without-node.sh cargo nextest run --workspace --no-fail-fast
-```
+which fails if a test starts Node, npm or a similar program. So does
+`scripts/test.sh`.
 
 ### Saved answers of the Node backend
 

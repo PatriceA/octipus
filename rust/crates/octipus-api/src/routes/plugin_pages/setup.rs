@@ -1146,7 +1146,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_picked_repository_lies_in_its_environment() {
         const ALICE: &str = "11111111-1111-4111-8111-111111111111";
-        let (_pg, db) = crate::routes::plugin_host::tests::start_pg_as("setup-picker").await;
+        let (_pg, db) = crate::routes::plugin_host::tests::start_pg().await;
         let dir = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(dir.path()).unwrap();
         let (root, other) = (base.join("env"), base.join("other"));

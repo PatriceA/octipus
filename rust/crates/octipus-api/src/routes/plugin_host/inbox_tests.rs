@@ -16,7 +16,7 @@ use octipus_security::vault::VaultKeyRow;
 use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EGRESS_KEY_HEADER};
 use serde_json::{Value, json};
 
-use super::tests::{USER, axum_path, grant, seed, send, start_pg_as};
+use super::tests::{USER, axum_path, grant, seed, send, start_pg};
 use super::{mint_host_token, mount, now_ms};
 use crate::AppState;
 use crate::pipeline::Native;
@@ -95,7 +95,7 @@ async fn fake_gmail(posts: Posts) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)] // one container, four operations
 async fn connected_inbox_lists_reads_drafts_and_sends_natively() {
-    let (_pg, pool) = start_pg_as("plugin-inbox").await;
+    let (_pg, pool) = start_pg().await;
     seed(&pool).await;
     let posts: Posts = Arc::default();
     *crate::routes::email::TEST_ROOT.lock().unwrap() = Some(fake_gmail(posts.clone()).await);

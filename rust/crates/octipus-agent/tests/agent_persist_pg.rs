@@ -67,7 +67,7 @@ fn manifest() -> PathBuf {
 }
 
 async fn migrated() -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
@@ -1406,10 +1406,10 @@ async fn a_stop_during_the_creation_of_a_question_leaves_none_open() {
         let pm = Arc::clone(&pm);
         async move { pm.request_approval(permission_request("a1")).await }
     });
-    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").await;
     pm.cancel_waits("a1");
     // The stop has looked for the agent's open rows.
-    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE state = 'idle' AND query LIKE 'UPDATE permission_requests%'").await;
+    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database() AND state = 'idle' AND query LIKE 'UPDATE permission_requests%'").await;
     hold.commit().await.unwrap();
     assert_eq!(
         asking.await.unwrap(),
@@ -1435,7 +1435,7 @@ async fn a_question_dropped_during_its_creation_expires() {
         let pm = Arc::clone(&pm);
         async move { pm.request_approval(permission_request("a1")).await }
     });
-    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").await;
     asking.abort();
     assert!(asking.await.unwrap_err().is_cancelled());
     // Time for a clean-up that does not wait for the row to miss it.
@@ -1498,7 +1498,7 @@ async fn a_question_is_told_before_its_answer() {
         let pm = Arc::clone(&pm);
         async move { pm.request_approval(permission_request("a1")).await }
     });
-    until(&pool, "SELECT count(*) > 0 FROM pg_locks WHERE NOT granted").await;
+    until(&pool, "SELECT count(*) > 0 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").await;
     let id = pm.pending_requests(U1).await.unwrap()[0].id.clone();
     let answering = tokio::spawn({
         let (pm, id) = (Arc::clone(&pm), id.clone());

@@ -17,7 +17,7 @@ use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EG
 use serde_json::{Value, json};
 
 use super::rc_tests::{MASTER, app, vault_row};
-use super::tests::{USER, grant, seed, send, start_pg_as};
+use super::tests::{USER, grant, seed, send, start_pg};
 use super::{mint_host_token, now_ms};
 
 const SECRET: &str = "collector-s3cret-token";
@@ -185,7 +185,7 @@ fn git(repo: &Path, args: &[&str]) -> String {
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, one whole run
 async fn collector_runs_collect_git_and_paginated_connection_evidence() {
-    let (_pg, pool) = start_pg_as("plugin-host-collector").await;
+    let (_pg, pool) = start_pg().await;
     seed(&pool).await;
     // A repository: base, then `feature` (two commits, DEV-7 named) and
     // `release` carrying one of them cherry-picked.

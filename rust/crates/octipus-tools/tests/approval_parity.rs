@@ -257,20 +257,10 @@ async fn rows(db: &PgPool) -> Value {
 
 async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
-        .await
-        .unwrap();
+    let db = PgPool::connect(url).await.unwrap();
     sqlx::raw_sql(SEED).execute(&db).await.unwrap();
     db.close().await;
-    admin.close().await;
-    url.replace("/octipus", "/rust_side")
+    url.to_owned()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

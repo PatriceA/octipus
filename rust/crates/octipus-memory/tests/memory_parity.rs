@@ -108,7 +108,7 @@ type Message = (
 /// The corpus, in one transaction so every row shares one `now()` (equal
 /// `updated_at` ties are then real ties, broken by `id`).
 async fn seeded() -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

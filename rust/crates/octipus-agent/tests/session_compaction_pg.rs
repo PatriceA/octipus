@@ -207,7 +207,7 @@ async fn context_of(pool: &PgPool, session: &str) -> Value {
 }
 
 async fn seeded_history(url: &str) -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
@@ -444,7 +444,7 @@ async fn root_turn_waits_for_a_running_compaction_of_its_session() {
 
 #[tokio::test]
 async fn the_root_turn_compacts_a_session_past_the_threshold() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

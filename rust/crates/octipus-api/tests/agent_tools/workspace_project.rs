@@ -883,7 +883,7 @@ async fn a_conversation_has_begun_when_its_first_turn_runs_or_waits() {
     });
     for _ in 0..200 {
         let waits: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'messages'::regclass)",
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'messages'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
         )
         .fetch_one(&pool)
         .await

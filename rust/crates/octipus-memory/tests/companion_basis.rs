@@ -112,7 +112,7 @@ async fn seeded(db: &PgPool) {
 
 #[tokio::test]
 async fn owner_basis_filters_before_ordering_and_limits() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let db = PgPool::connect(&pg.url).await.unwrap();
     seeded(&db).await;
 

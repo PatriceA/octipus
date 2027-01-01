@@ -7,10 +7,13 @@ Read [AGENT.md](AGENT.md) for repository conventions and
 
 From `rust/`, run `cargo fmt --all --check`,
 `cargo clippy --all-targets --all-features -- -D warnings` and
-`cargo deny check`. Use `cargo nextest run -p octipus-api` for focused API
-tests or `cargo nextest run --workspace --no-fail-fast` for the workspace gate.
-The tests need no Node: `scripts/without-node.sh <command>` runs a command and
-fails if a test starts it, as CI does.
+`cargo deny check`. Run tests with `scripts/test.sh`, not with `-p`, which
+compiles the dependencies again: a filter such as
+`scripts/test.sh 'test(/^agent_tools::/)'` while working, `scripts/test.sh changed`
+before a commit. CI runs every test on each push; run `scripts/test.sh all`
+yourself only for the gate below or a change that reaches far. When a test
+fails only in a full run, run that test again, not all of them.
+The tests need no Node, and the script fails if one starts it, as CI does.
 
 
 ### Test isolation and gate records

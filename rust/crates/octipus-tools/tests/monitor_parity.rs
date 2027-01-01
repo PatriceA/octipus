@@ -513,25 +513,15 @@ async fn rows(db: &PgPool) -> Value {
     json!({ "monitors": rows })
 }
 
-/// A seeded database, copied from the migrated one. Roles are
+/// The migrated database, seeded. Roles are
 /// seeded by Rust's own seeder.
 async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
-        .await
-        .unwrap();
+    let db = PgPool::connect(url).await.unwrap();
     sqlx::raw_sql(SEED).execute(&db).await.unwrap();
     assert!(octipus_db::seed::seed(&db).await.is_empty());
     db.close().await;
-    admin.close().await;
-    url.replace("/octipus", "/rust_side")
+    url.to_owned()
 }
 
 fn recorded() -> Value {

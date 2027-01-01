@@ -8,7 +8,7 @@ use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EG
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::tests::{USER, WS, app, grant, seed, send, start_pg_as};
+use super::tests::{USER, WS, app, grant, seed, send, start_pg};
 use super::{mint_host_token, now_ms};
 
 const OTHER: &str = "7a000000-0000-4000-8000-000000000002";
@@ -69,7 +69,7 @@ async fn call(
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, every family
 async fn families_against_postgres() {
-    let (_pg, pool) = start_pg_as("plugin-host-families").await;
+    let (_pg, pool) = start_pg().await;
     seed(&pool).await;
     let docs = std::env::temp_dir().join(format!("octipus-host-docs-{}", std::process::id()));
     seed_more(&pool, docs.to_str().unwrap()).await;
@@ -454,7 +454,7 @@ async fn families_against_postgres() {
 /// a public one and not a confidential one, which is saved all the same.
 #[tokio::test]
 async fn a_packages_document_is_indexed_at_its_level() {
-    let (_pg, pool) = start_pg_as("plugin-host-levels").await;
+    let (_pg, pool) = start_pg().await;
     seed(&pool).await;
     let docs = tempfile::tempdir().unwrap();
     seed_more(&pool, docs.path().to_str().unwrap()).await;

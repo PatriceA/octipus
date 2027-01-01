@@ -678,7 +678,7 @@ fn assert_semantics(doc: &Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rust_matches_the_recorded_rows_and_receipts() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg_on("").await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
@@ -714,7 +714,7 @@ async fn rust_matches_the_recorded_rows_and_receipts() {
 /// issue #10); a space turn without membership is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failures_send_no_sql_and_non_members_are_refused() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg_on("").await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
@@ -751,7 +751,7 @@ async fn failures_send_no_sql_and_non_members_are_refused() {
 /// when two senders read the same draft before either one claims it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stale_drafts_and_concurrent_claims_cannot_send_twice() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg_on("").await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await
@@ -860,7 +860,7 @@ async fn stale_drafts_and_concurrent_claims_cannot_send_twice() {
 /// cannot conceal a missing clamp or malformed-id guard.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn list_boundaries_literal_backslash_and_query_benchmark() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg_on("").await;
     pool.close().await;
     let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
         .await

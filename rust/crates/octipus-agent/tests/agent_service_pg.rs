@@ -297,7 +297,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
         &std::fs::read_to_string(manifest().join("tests/agent_service_fixture.json")).unwrap(),
     )
     .unwrap();
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

@@ -16,7 +16,7 @@ use sqlx::PgPool;
 use crate::AppState;
 use crate::pipeline::Native;
 use crate::routes::plugin_host::HostCallKind;
-use crate::routes::plugin_host::tests::start_pg_as;
+use crate::routes::plugin_host::tests::start_pg;
 
 const USER: &str = "7a000000-0000-4000-8000-000000000001";
 const OWN: &str = "7b000000-0000-4000-8000-000000000001";
@@ -117,7 +117,7 @@ async fn call_in(
 
 #[tokio::test]
 async fn a_packages_tool_takes_the_checks_of_the_turn() {
-    let (_pg, pool) = start_pg_as("plugin-turn").await;
+    let (_pg, pool) = start_pg().await;
     exec(
         &pool,
         &format!(
@@ -222,7 +222,7 @@ async fn a_packages_tool_takes_the_checks_of_the_turn() {
 /// in a space, where it could not be called.
 #[tokio::test]
 async fn a_space_is_offered_no_server_of_the_install() {
-    let (_pg, pool) = start_pg_as("space-specs").await;
+    let (_pg, pool) = start_pg().await;
     exec(
         &pool,
         &format!(

@@ -117,7 +117,7 @@ fn dumped(root: &Path, id: &str) -> String {
 
 #[tokio::test]
 async fn embedded_backup_dumps_the_resolved_database_and_runs_once_per_slot() {
-    let (_pg, url, pool) = common::start_pg().await;
+    let (_pg, url, pool) = common::start_pg_on("").await;
     sqlx::query("CREATE DATABASE other")
         .execute(&pool)
         .await

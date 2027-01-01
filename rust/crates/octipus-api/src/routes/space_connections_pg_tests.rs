@@ -1254,7 +1254,7 @@ async fn two_connections_added_at_once_do_not_pass_the_limit() {
     let ((status, answer), ()) = tokio::join!(w.send("ada", "POST", &list, Some(body)), async {
         // Until the second one waits for it, or did not and is done.
         for _ in 0..100 {
-            let waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted";
+            let waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'";
             let waiting: i64 = sqlx::query_scalar(waiting).fetch_one(&w.db).await.unwrap();
             if waiting > 0 {
                 break;

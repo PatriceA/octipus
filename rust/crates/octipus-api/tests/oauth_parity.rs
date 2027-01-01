@@ -568,19 +568,11 @@ fn deviation(mut side: Value) -> Value {
     side
 }
 
-/// A seeded database, copied from the migrated one, and its near expiry.
+/// The migrated database, seeded, and its near expiry.
 async fn database(url: &str, pool: PgPool, keys: &VaultKeys) -> (String, String) {
     let near = seed(&pool, keys).await;
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
-    (near, url.replace("/octipus", "/rust_side"))
+    (near, url.to_owned())
 }
 
 async fn rust_side(url: &str, keys: &Arc<VaultKeys>, near: &str, cases: &[Value]) -> Value {

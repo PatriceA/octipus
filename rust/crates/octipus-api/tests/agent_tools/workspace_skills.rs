@@ -924,7 +924,7 @@ async fn waiting(pool: &PgPool, n: i64) {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             let waiting: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
             )
             .fetch_one(pool)
             .await

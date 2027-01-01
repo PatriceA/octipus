@@ -1,96 +1,14 @@
-//! The store, usage and draft SQL against a throwaway Postgres (docker,
-//! labelled `octipus-rust-test=1`, removed at the end and on drop).
-
-use std::process::Command;
-use std::time::{Duration, Instant};
+//! The store, usage and draft SQL against Postgres.
 
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use super::setup::{SetupError, draft_get, draft_save};
 use super::store::{self, StoreScope};
+use crate::routes::plugin_host::tests::start_pg;
 
 const ALICE: &str = "00000000-0000-4000-8000-0000000000a1";
 const BOB: &str = "00000000-0000-4000-8000-0000000000b2";
-
-struct Container(String);
-
-impl Container {
-    fn remove(&self) {
-        let _ = Command::new("docker")
-            .args(["rm", "-f", "-v", &self.0])
-            .output();
-    }
-}
-
-impl Drop for Container {
-    fn drop(&mut self) {
-        self.remove();
-    }
-}
-
-fn docker(args: &[&str]) -> Option<String> {
-    let out = Command::new("docker").args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-/// A migrated database, or `None` where docker is missing (the test then skips).
-async fn start() -> Option<(Container, PgPool)> {
-    let name = format!("octipus-rust-db-test-plugin-pages-{}", std::process::id());
-    let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
-        |_| "octipus-rust-test=1".to_owned(),
-        |l| format!("octipus.lane={l}"),
-    );
-    docker(&[
-        "run",
-        "-d",
-        "--name",
-        &name,
-        "--label",
-        "octipus-rust-test=1",
-        "--label",
-        &lane,
-        "-e",
-        "POSTGRES_PASSWORD=test-only",
-        "-e",
-        "POSTGRES_DB=octipus",
-        "-p",
-        "127.0.0.1::5432",
-        "pgvector/pgvector:pg18-trixie",
-    ])?;
-    let c = Container(name);
-    let port = docker(&["port", &c.0, "5432/tcp"])?;
-    let port = port.lines().next()?.rsplit(':').next()?.to_owned();
-    let url = format!("postgres://postgres:test-only@127.0.0.1:{port}/octipus");
-    let deadline = Instant::now() + Duration::from_mins(3);
-    let pool = loop {
-        let ready = docker(&[
-            "exec",
-            &c.0,
-            "pg_isready",
-            "-h",
-            "127.0.0.1",
-            "-U",
-            "postgres",
-            "-d",
-            "octipus",
-        ])
-        .is_some();
-        if ready && let Ok(p) = PgPool::connect(&url).await {
-            break p;
-        }
-        assert!(Instant::now() < deadline, "Postgres not ready in 180 s");
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../octipus-db/migrations");
-    let migrations = octipus_db::read_migrations(&dir).ok()?;
-    let mut conn = pool.acquire().await.ok()?;
-    octipus_db::migrate(&mut conn, &migrations).await.ok()?;
-    drop(conn);
-    Some((c, pool))
-}
 
 async fn exec(db: &PgPool, sql: &str) {
     sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
@@ -100,13 +18,9 @@ async fn exec(db: &PgPool, sql: &str) {
 }
 
 #[tokio::test]
-#[allow(clippy::too_many_lines)] // one container, one scenario
+#[allow(clippy::too_many_lines)] // one database, one scenario
 async fn store_usage_and_drafts_against_postgres() {
-    if docker(&["version"]).is_none() {
-        eprintln!("docker unavailable: skipped");
-        return;
-    }
-    let (container, db) = start().await.expect("test database");
+    let (_pg, db) = start_pg().await;
     exec(&db, &format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{ALICE}', 'alice', false), ('{BOB}', 'bob', false);
          INSERT INTO plugin_packages (name, version, manifest, enabled) VALUES
@@ -355,5 +269,4 @@ async fn store_usage_and_drafts_against_postgres() {
     );
 
     db.close().await;
-    container.remove();
 }

@@ -1359,7 +1359,7 @@ impl PipelineEffects for Fx {
 }
 
 async fn migrated() -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
@@ -5225,7 +5225,7 @@ async fn qa_gate_evidence_is_isolated_across_failed_and_passing_lanes() {
     assert_eq!(sh(&repo_dir, &["worktree", "list"]).lines().count(), 1);
     drop(manager);
     pool.close().await;
-    common::docker(&["rm", "-f", "-v", &pg.name]);
+    drop(pg);
 }
 
 /// N1, findings 8 and 12: B waits for the merge lane while A's post-merge

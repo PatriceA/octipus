@@ -737,19 +737,10 @@ fn rust_side() {
     .unwrap();
 }
 
-/// A seeded database, copied from the migrated one.
+/// The migrated database, seeded.
 async fn seeded_database(url: &str, pool: PgPool, w: &World) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
-        .await
-        .unwrap();
+    let db = PgPool::connect(url).await.unwrap();
     let daemon = daemon();
     for (project, repo, ws) in [
         ("taken", "/elsewhere".to_owned(), None),
@@ -765,8 +756,7 @@ async fn seeded_database(url: &str, pool: PgPool, w: &World) -> String {
             .unwrap();
     }
     db.close().await;
-    admin.close().await;
-    url.replace("/octipus", "/rust_side")
+    url.to_owned()
 }
 
 async fn rows(url: &str) -> Value {

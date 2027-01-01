@@ -89,7 +89,7 @@ fn corpus() -> Vec<Row> {
 const AT: &str = "(timestamptz 'epoch' + ($1::bigint + $2::bigint) * interval '1 millisecond')";
 
 async fn seeded(t0: i64) -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

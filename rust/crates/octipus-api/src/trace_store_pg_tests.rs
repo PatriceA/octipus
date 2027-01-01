@@ -138,7 +138,7 @@ async fn a_file_written_while_its_owner_goes_is_removed() {
         });
         loop {
             let waits: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'model_config'::regclass)",
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = 'model_config'::regclass AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
             )
             .fetch_one(&db)
             .await

@@ -25,7 +25,7 @@ async fn exec(pool: &PgPool, sql: &str) {
 }
 
 async fn world() -> (common::Pg, PgPool) {
-    let pg = common::Pg::start();
+    let pg = common::Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let dir = common::repo_root().join(octipus_db::MIGRATIONS_DIR);
     let migrations = octipus_db::read_migrations(&dir).unwrap();

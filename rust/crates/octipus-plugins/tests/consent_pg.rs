@@ -71,7 +71,7 @@ fn request(hash: &str, accepted: Vec<String>) -> ConsentRequest {
 #[allow(clippy::too_many_lines)]
 #[tokio::test]
 async fn consent_refuses_another_hash_and_installs_the_one_shown() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let workspace = tempfile::tempdir().unwrap();
     let package = tempfile::tempdir().unwrap();

@@ -571,7 +571,7 @@ async fn rows(db: &PgPool) -> Value {
     })
 }
 
-/// A seeded database, copied from the migrated one.
+/// The migrated database, seeded.
 async fn seeded_database(url: &str, pool: PgPool) -> String {
     seeded_database_at(url, pool, None).await
 }
@@ -586,22 +586,18 @@ async fn seeded_database_at(
     at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
     if at.is_some() {
-        sqlx::query("ALTER DATABASE rust_side SET search_path = public, pg_catalog")
-            .execute(&admin)
-            .await
-            .unwrap();
-    }
-    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
+        let name = url.rsplit('/').next().unwrap();
+        let db = PgPool::connect(url).await.unwrap();
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER DATABASE {name} SET search_path = public, pg_catalog"
+        )))
+        .execute(&db)
         .await
         .unwrap();
+        db.close().await;
+    }
+    let db = PgPool::connect(url).await.unwrap();
     if let Some(at) = at {
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "CREATE FUNCTION public.now() RETURNS timestamptz LANGUAGE sql STABLE \
@@ -625,8 +621,7 @@ async fn seeded_database_at(
         .await
         .unwrap();
     db.close().await;
-    admin.close().await;
-    url.replace("/octipus", "/rust_side")
+    url.to_owned()
 }
 
 fn recorded() -> Value {

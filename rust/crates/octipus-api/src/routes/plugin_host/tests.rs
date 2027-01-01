@@ -366,84 +366,13 @@ async fn authorize_refuses_bad_tokens_rate_limits_and_missing_scopes() {
 pub(super) const USER: &str = "7a000000-0000-4000-8000-000000000001";
 pub(super) const WS: &str = "7b000000-0000-4000-8000-000000000001";
 
-/// A throwaway Postgres (label `octipus-rust-test=1`), removed on drop.
-pub(crate) struct Pg(String);
+#[path = "../../../tests/common/mod.rs"]
+#[allow(clippy::duplicate_mod)]
+mod common;
 
-impl Drop for Pg {
-    fn drop(&mut self) {
-        let _ = std::process::Command::new("docker")
-            .args(["rm", "-f", "-v", &self.0])
-            .output();
-    }
-}
-
-fn docker(args: &[&str]) -> String {
-    let out = std::process::Command::new("docker")
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "docker {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-async fn start_pg() -> (Pg, PgPool) {
-    start_pg_as("plugin-host").await
-}
-
-/// A throwaway Postgres named after `tag` and this process.
-pub(crate) async fn start_pg_as(tag: &str) -> (Pg, PgPool) {
-    let name = format!("octipus-rust-db-test-{tag}-{}", std::process::id());
-    let lane = std::env::var("OCTIPUS_LANE_ID").map_or_else(
-        |_| "octipus-rust-test=1".to_owned(),
-        |l| format!("octipus.lane={l}"),
-    );
-    docker(&[
-        "run",
-        "-d",
-        "--name",
-        &name,
-        "--label",
-        "octipus-rust-test=1",
-        "--label",
-        &lane,
-        "-e",
-        "POSTGRES_PASSWORD=pw",
-        "-e",
-        "POSTGRES_DB=octipus",
-        "-p",
-        "127.0.0.1::5432",
-        "pgvector/pgvector:pg18-trixie",
-    ]);
-    let pg = Pg(name);
-    let port = docker(&["port", &pg.0, "5432/tcp"]);
-    let port = port
-        .lines()
-        .next()
-        .unwrap()
-        .rsplit(':')
-        .next()
-        .unwrap()
-        .to_owned();
-    let url = format!("postgres://postgres:pw@127.0.0.1:{port}/octipus");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_mins(3);
-    let pool = loop {
-        if let Ok(pool) = PgPool::connect(&url).await
-            && sqlx::query("SELECT 1").execute(&pool).await.is_ok()
-        {
-            break pool;
-        }
-        assert!(std::time::Instant::now() < deadline, "Postgres not ready");
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    };
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../octipus-db/migrations");
-    let migrations = octipus_db::read_migrations(&dir).unwrap();
-    octipus_db::migrate(&mut pool.acquire().await.unwrap(), &migrations)
-        .await
-        .unwrap();
+/// A migrated database of this test's own.
+pub(crate) async fn start_pg() -> (common::Pg, PgPool) {
+    let (pg, _, pool) = common::start_pg().await;
     (pg, pool)
 }
 

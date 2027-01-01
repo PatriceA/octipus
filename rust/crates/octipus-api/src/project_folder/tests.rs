@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::companion_supervisor::maintenance::overlaps;
-use crate::routes::plugin_host::tests::start_pg_as;
+use crate::routes::plugin_host::tests::start_pg;
 
 #[test]
 fn a_checkout_is_the_enclosing_one_inside_the_folders() {
@@ -86,7 +86,7 @@ fn repository(at: &std::path::Path) -> String {
 /// on this machine count and whose SSH ones do not.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_repository_follows_the_folders_of_its_session() {
-    let (_pg, db) = start_pg_as("run-folders").await;
+    let (_pg, db) = start_pg().await;
     let dir = tempfile::tempdir().unwrap();
     let base = std::fs::canonicalize(dir.path()).unwrap();
     let files = base.join("root/spaces").join(SPACE).join("files");

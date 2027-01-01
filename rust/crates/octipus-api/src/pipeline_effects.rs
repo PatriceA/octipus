@@ -1894,7 +1894,7 @@ mod tests {
     async fn a_stored_repository_is_judged_where_it_is_used() {
         const ALICE: &str = "11111111-1111-4111-8111-111111111111";
         const RUN: &str = "cccccccc-0000-4000-8000-000000000001";
-        let (_pg, db) = crate::routes::plugin_host::tests::start_pg_as("stored-repository").await;
+        let (_pg, db) = crate::routes::plugin_host::tests::start_pg().await;
         let dir = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(dir.path()).unwrap();
         let git = |at: &std::path::Path, args: &[&str]| {

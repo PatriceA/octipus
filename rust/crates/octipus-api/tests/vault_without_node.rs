@@ -364,7 +364,7 @@ async fn connection_save_waits_for_a_login_domain_change() {
     });
     let deadline = Instant::now() + std::time::Duration::from_secs(20);
     loop {
-        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_locks WHERE NOT granted")
+        let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")
             .fetch_one(&pool)
             .await
             .unwrap();

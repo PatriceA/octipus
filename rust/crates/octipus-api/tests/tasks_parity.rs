@@ -543,22 +543,13 @@ async fn rows(db: &PgPool) -> Value {
 
 async fn database(url: &str, pool: PgPool) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    admin.close().await;
-    let url = url.replace("/octipus", "/rust_side");
-    let db = PgPool::connect(&url).await.unwrap();
+    let db = PgPool::connect(url).await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(seed()))
         .execute(&db)
         .await
         .unwrap();
     db.close().await;
-    url
+    url.to_owned()
 }
 
 fn recorded() -> Value {

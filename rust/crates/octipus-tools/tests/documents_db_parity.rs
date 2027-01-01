@@ -445,23 +445,13 @@ async fn snapshot(db: &PgPool, root: &Path, answers: Vec<Value>) -> Value {
     serde_json::from_str(&text).unwrap()
 }
 
-/// A seeded database, copied from the migrated one.
+/// The migrated database, seeded.
 async fn seeded_database(url: &str, pool: PgPool) -> String {
     pool.close().await;
-    let admin = PgPool::connect(&url.replace("/octipus", "/postgres"))
-        .await
-        .unwrap();
-    sqlx::query("CREATE DATABASE rust_side TEMPLATE octipus")
-        .execute(&admin)
-        .await
-        .unwrap();
-    let db = PgPool::connect(&url.replace("/octipus", "/rust_side"))
-        .await
-        .unwrap();
+    let db = PgPool::connect(url).await.unwrap();
     sqlx::raw_sql(SEED).execute(&db).await.unwrap();
     db.close().await;
-    admin.close().await;
-    url.replace("/octipus", "/rust_side")
+    url.to_owned()
 }
 
 fn recorded() -> Value {

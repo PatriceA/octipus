@@ -2427,7 +2427,8 @@ async fn a_retry_while_the_turn_runs_is_told_once() {
     tokio::time::timeout(std::time::Duration::from_mins(1), async {
         while !sqlx::query_scalar::<_, bool>(
             "SELECT count(*) > 0 FROM pg_stat_activity
-              WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO kv_store%'",
+              WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query LIKE 'INSERT INTO kv_store%'",
         )
         .fetch_one(&mut own)
         .await

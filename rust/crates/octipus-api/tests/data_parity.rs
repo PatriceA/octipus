@@ -364,7 +364,7 @@ CREATE SEQUENCE seq;
 "#;
 
 async fn env() -> Env {
-    let (pg, url, pool) = common::start_pg().await;
+    let (pg, url, pool) = common::start_pg_on("").await;
     let port = url
         .rsplit(':')
         .next()

@@ -165,16 +165,13 @@ async fn migrated(url: &str) -> PgPool {
     pool
 }
 
-/// A second migrated database on the same server.
+/// A second migrated database on the same server, named after the first.
 async fn another_db(pg: &Pg, first: &PgPool, name: &str) -> PgPool {
-    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+    let url = format!("{}_{name}", pg.url);
+    let db = url.rsplit('/').next().unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
         .execute(first)
         .await
-        .unwrap();
-    let url = pg
-        .url
-        .rsplit_once('/')
-        .map(|(base, _)| format!("{base}/{name}"))
         .unwrap();
     migrated(&url).await
 }
@@ -333,7 +330,7 @@ async fn the_reader_and_a_sandboxed_package_run_through_the_registry() {
         octipus_tools::shell::sandbox::detect_runner().is_some(),
         "this test needs bwrap or firejail"
     );
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let wasm_db = migrated(&pg.url).await;
     let package_db = another_db(&pg, &wasm_db, "package_side").await;
     let host = FakeHost::start(Arc::new(host_answer)).await.unwrap();
@@ -587,7 +584,7 @@ async fn the_reader_and_a_sandboxed_package_run_through_the_registry() {
 /// the environment, undeclared tools hidden, the sandbox rules at start.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_check_enforces_the_sandbox_and_the_approved_content() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
@@ -879,7 +876,7 @@ for line in sys.stdin:
     if "id" in msg:
         print(json.dumps(answer), flush=True)
 "#;
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let (ws, source) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let manifest = json!({
@@ -945,7 +942,7 @@ for line in sys.stdin:
 /// installs and lists, but never gets a server and never starts.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_in_process_package_never_gets_a_server() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
@@ -989,7 +986,7 @@ async fn an_in_process_package_never_gets_a_server() {
 /// on the next sync, and disabling disposes in reverse order.
 #[tokio::test(flavor = "multi_thread")]
 async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
@@ -1167,7 +1164,7 @@ async fn contributions_bind_only_as_approved_and_unbind_in_reverse() {
 /// while the installing admin is still an active admin.
 #[tokio::test(flavor = "multi_thread")]
 async fn roles_bind_only_while_the_installer_is_an_active_admin() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let vault = MemVault::default();
@@ -1293,7 +1290,7 @@ async fn marketplace_trust_comes_from_the_registry_hosts_trust_provider() {
         }
     }
 
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let ws = tempfile::tempdir().unwrap();
     let src = tempfile::tempdir().unwrap();
@@ -1611,7 +1608,7 @@ mod remote_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn remote_install_needs_a_trusted_signature_a_matching_hash_and_a_safe_archive() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let vault = MemVault::default();
@@ -1870,7 +1867,7 @@ mod remote_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn revoked_and_expired_keys_on_installed_packages() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let vault = MemVault::default();
@@ -2042,7 +2039,7 @@ mod remote_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn upgrades_are_bound_to_listing_signer_and_version() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let vault = MemVault::default();
@@ -2319,7 +2316,7 @@ mod remote_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_disabled_package_whose_files_changed_shows_and_takes_the_actual_hash() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let vault = MemVault::default();
@@ -2497,7 +2494,7 @@ mod in_process_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn approved_and_enabled_it_hooks_tools_and_unloads_with_its_row() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();
@@ -2799,7 +2796,7 @@ mod in_process_suite {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn signatures_and_one_code_file_gate_an_in_process_plugin() {
-        let pg = Pg::start();
+        let pg = Pg::migrated();
         let pool = migrated(&pg.url).await;
         let ws = tempfile::tempdir().unwrap();
         let src = tempfile::tempdir().unwrap();

@@ -16,7 +16,7 @@ use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EG
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use super::tests::{USER, WS, grant, seed, send, start_pg_as};
+use super::tests::{USER, WS, grant, seed, send, start_pg};
 use super::{approval_stamp, mint_host_token, now_ms, record_read_level};
 use crate::AppState;
 use crate::pipeline::Native;
@@ -152,7 +152,7 @@ async fn audit_of(pool: &PgPool, op: &str) -> Value {
 async fn install_image_host_admits_unspent_budgets_and_pauses_exhausted_ones() {
     use octipus_models::image_lane::{LaneContext, LaneError, LaneHost};
 
-    let (pg, pool) = start_pg_as("install-image-budget").await;
+    let (pg, pool) = start_pg().await;
     seed(&pool).await;
     let state = AppState::new(None, None)
         .unwrap()
@@ -197,7 +197,7 @@ async fn install_image_host_admits_unspent_budgets_and_pauses_exhausted_ones() {
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, three families
 async fn web_connections_and_model_budget_against_postgres() {
-    let (_pg, pool) = start_pg_as("plugin-host-rc").await;
+    let (_pg, pool) = start_pg().await;
     seed(&pool).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     let origin = echo_server(Arc::clone(&seen)).await;

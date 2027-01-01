@@ -1846,7 +1846,7 @@ mod tests {
         const USER: &str = "7a000000-0000-4000-8000-000000000001";
         const OWN: &str = "7b000000-0000-4000-8000-000000000001";
         const SPACE: &str = "7c000000-0000-4000-8000-000000000001";
-        let (_pg, pool) = crate::routes::plugin_host::tests::start_pg_as("space-commands").await;
+        let (_pg, pool) = crate::routes::plugin_host::tests::start_pg().await;
         let (root, source) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "INSERT INTO users (id, username) VALUES ('{USER}', 'member');

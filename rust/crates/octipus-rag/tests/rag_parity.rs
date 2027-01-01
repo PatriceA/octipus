@@ -69,7 +69,7 @@ fn corpus() -> Vec<CorpusRow> {
 /// The corpus: personal, other-user, product-docs, space and archived-note
 /// rows; distinct vectors and ages so no two candidates tie.
 async fn seeded() -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

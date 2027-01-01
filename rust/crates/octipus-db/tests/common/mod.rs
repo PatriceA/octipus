@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 mod reaper;
 pub use reaper::Reaper;
+mod shared;
+pub use shared::SharedDb;
 
 pub const IMAGE: &str = "pgvector/pgvector:pg18-trixie";
 pub const DB: &str = "octipus";
@@ -38,9 +40,26 @@ pub struct Pg {
     pub name: String,
     pub url: String,
     reaper: Option<Reaper>,
+    shared: Option<SharedDb>,
 }
 
 impl Pg {
+    /// A migrated database on the run's shared server ([`SharedDb`] says who
+    /// may not use it). Without one, an empty database in an own container:
+    /// callers migrate, which does nothing on a migrated database.
+    pub fn migrated() -> Self {
+        let Some(db) = SharedDb::create() else {
+            return Self::start();
+        };
+        Self {
+            name: String::new(),
+            url: db.url.clone(),
+            reaper: None,
+            shared: Some(db),
+        }
+    }
+
+    /// An empty database in a container of its own.
     pub fn start() -> Self {
         static SEQ: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
@@ -83,6 +102,7 @@ impl Pg {
             name,
             url: String::new(),
             reaper: Some(reaper),
+            shared: None,
         };
         let port = docker(&["port", &pg.name, "5432/tcp"]);
         let port = port.lines().next().unwrap().rsplit(':').next().unwrap();

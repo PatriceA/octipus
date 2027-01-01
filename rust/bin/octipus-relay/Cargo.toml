@@ -27,6 +27,10 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# The database tests share the other crates' Postgres harness.
+[dev-dependencies]
+octipus-db.workspace = true
+
 [lints]
 workspace = true
 

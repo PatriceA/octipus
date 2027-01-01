@@ -37,7 +37,7 @@ fn new(owner: &str, content: &str) -> NewFollowup {
 
 #[tokio::test]
 async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();
@@ -260,7 +260,7 @@ async fn queued_messages_keep_their_order_edits_and_state_across_a_restart() {
 
 #[tokio::test]
 async fn an_unread_steer_goes_back_before_what_was_kept_after_it() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

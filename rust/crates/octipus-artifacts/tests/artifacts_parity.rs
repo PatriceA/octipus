@@ -66,7 +66,7 @@ fn fixture() -> PathBuf {
 /// V2 an agent refresh's) and three share links of A1 (live, revoked,
 /// expired) whose tokens are `tok-live`, `tok-revoked`, `tok-expired`.
 async fn seeded() -> (Pg, PgPool, tempfile::TempDir) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

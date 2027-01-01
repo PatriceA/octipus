@@ -995,7 +995,7 @@ async fn dark_room_frames_answer_like_node_room_handlers() {
 #[tokio::test]
 #[allow(clippy::too_many_lines, clippy::items_after_statements)] // One recorded socket, step by step.
 async fn dark_room_frames_replay_the_node_recorded_socket() {
-    let (pg, pool) = start().await;
+    let (pg, pool) = start_own().await;
     let state = Arc::new(
         AppState::new(None, None)
             .unwrap()
@@ -1304,7 +1304,7 @@ async fn dark_room_frames_replay_the_node_recorded_socket() {
 #[tokio::test]
 async fn dark_room_paused_database_cleanup_on_success_and_panic() {
     for fail in [false, true] {
-        let (pg, pool) = start().await;
+        let (pg, pool) = start_own().await;
         let name = pg.0.clone();
         pool.close().await;
         docker(&["pause", &name]);
@@ -1339,7 +1339,7 @@ async fn dark_room_paused_database_cleanup_on_success_and_panic() {
 /// held database makes the trailing deterministic here; nothing waits on time.
 #[tokio::test]
 async fn dark_room_presence_trails_out_of_band_pings_into_the_ping_limit() {
-    let (pg, pool) = start().await;
+    let (pg, pool) = start_own().await;
     let state = Arc::new(
         AppState::new(None, None)
             .unwrap()
@@ -1456,7 +1456,7 @@ async fn dark_room_pong_overtakes_a_held_unsubscribe() {
             other => panic!("expected next text frame, got {other:?}"),
         }
     }
-    let (pg, pool) = start().await;
+    let (pg, pool) = start_own().await;
     let state = Arc::new(
         AppState::new(None, None)
             .unwrap()
@@ -1588,7 +1588,13 @@ impl Drop for Pg {
     }
 }
 
-async fn start() -> (Pg, PgPool) {
+async fn start() -> (crate::common::Pg, PgPool) {
+    let (pg, _, pool) = crate::common::start_pg().await;
+    (pg, pool)
+}
+
+/// A server of its own, to pause it or to count its queries.
+async fn start_own() -> (Pg, PgPool) {
     static NEXT_CONTAINER: AtomicU64 = AtomicU64::new(0);
     let name = format!(
         "octipus-rust-db-test-pipeline-{}-{}",
@@ -1882,7 +1888,7 @@ const N_B1: &str = "b1b1b1b1-b1b1-41b1-81b1-b1b1b1b1b1b1";
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One isolated DB; rejected writes must preserve the lifecycle.
 async fn remaining_case_links_batch_both_kinds_without_cross_kind_or_admin_leaks() {
-    let (_pg, pool) = start().await;
+    let (_pg, pool) = start_own().await;
     let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
     seed(&w).await;
     w.session("batch-alice", ALICE, 3_600_000, 0).await;
@@ -2008,7 +2014,7 @@ async fn remaining_case_links_batch_both_kinds_without_cross_kind_or_admin_leaks
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // One isolated database, ordered lifecycle and rollback checks.
 async fn remaining_records_cases_validation_isolation_and_link_cleanup() {
-    let (_pg, pool) = start().await;
+    let (_pg, pool) = start_own().await;
     let w = World::new(pool.clone(), &[("MODULES_ENABLED", "business")]);
     seed(&w).await;
     w.session("remaining-alice", ALICE, 3_600_000, 0).await;
@@ -4247,7 +4253,8 @@ async fn settings_and_quota_changes_follow_node_timing() {
         .await;
     w.exec(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-         WHERE pid <> pg_backend_pid() AND query LIKE 'LISTEN%'",
+         WHERE datname = current_database() AND pid <> pg_backend_pid()
+           AND query LIKE 'LISTEN%'",
     )
     .await;
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -8971,7 +8978,7 @@ async fn slash_form_reload_refreshes_the_mounted_snapshot() {
     assert_eq!(body["name"], "QA changed");
 }
 
-async fn mounted_skill_world(groups: &[&str]) -> (tempfile::TempDir, Pg, World) {
+async fn mounted_skill_world(groups: &[&str]) -> (tempfile::TempDir, crate::common::Pg, World) {
     let home = tempfile::tempdir().unwrap();
     for location in [
         ".agents/skills/qa-mounted",
@@ -12713,7 +12720,7 @@ async fn wait_for_lock(pool: &PgPool, prefix: &str) {
     let deadline = Instant::now() + FRAME_WAIT;
     loop {
         let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE $1",
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1",
         )
         .bind(format!("{prefix}%"))
         .fetch_one(pool)

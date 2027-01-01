@@ -98,7 +98,7 @@ fn name(route: &ChildRoute) -> (&str, bool) {
 
 #[tokio::test]
 async fn a_child_runs_on_the_models_of_its_workspace() {
-    let pg = common::Pg::start();
+    let pg = common::Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let dir = common::repo_root().join(octipus_db::MIGRATIONS_DIR);
     let migrations = octipus_db::read_migrations(&dir).unwrap();

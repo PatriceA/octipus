@@ -131,7 +131,7 @@ async fn runs(pool: &PgPool, want: i64) -> Vec<Value> {
 
 /// The user, their default workspace and a session without one.
 async fn database() -> (Pg, PgPool) {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

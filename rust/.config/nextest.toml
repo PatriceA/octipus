@@ -3,6 +3,16 @@
 # no longer serialize. Binaries that rely on one run one test at a time here.
 # The three slow browser binaries have a group each: they share nothing with
 # the others, and one common queue left the runner with a single busy core.
+experimental = ["setup-scripts"]
+
+# One Postgres for the run; each database test clones its own database from it.
+[scripts.setup.postgres]
+command = { command-line = "scripts/test-postgres.sh", relative-to = "workspace-root" }
+
+[[profile.default.scripts]]
+filter = 'rdeps(octipus-db)'
+setup = 'postgres'
+
 [test-groups]
 serial-parity = { max-threads = 1 }
 serial-browser = { max-threads = 1 }

@@ -231,7 +231,8 @@ async fn ownership_change_during_promotion(pool: &PgPool, addr: SocketAddr) {
     loop {
         let waiting: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_stat_activity
-             WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE workspaces SET is_default%'",
+             WHERE datname = current_database() AND wait_event_type = 'Lock'
+               AND query LIKE 'UPDATE workspaces SET is_default%'",
         )
         .fetch_one(pool)
         .await

@@ -458,7 +458,7 @@ async fn rust_side(pool: PgPool, workspace: &Path) -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn service_matches_node_on_postgres() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let rust_db = migrated(&pg.url).await;
     let rust_ws = tempfile::tempdir().unwrap();
     let rust = rust_side(rust_db.clone(), rust_ws.path()).await;
@@ -567,7 +567,7 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
         }
     }
 
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let workspace = tempfile::tempdir().unwrap();
     let extensions = tempfile::tempdir().unwrap();
@@ -619,7 +619,7 @@ async fn legacy_cards_ignore_host_state_and_reject_approval_atomically() {
 #[tokio::test]
 async fn a_node_server_is_refused_at_every_step() {
     use octipus_plugins::declarations::NODE_SERVER_PROBLEM;
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let workspace = tempfile::tempdir().unwrap();
     let vault = Recorded::default();
@@ -687,7 +687,7 @@ async fn a_node_server_is_refused_at_every_step() {
 /// sandbox runner even though the sandbox is required.
 #[tokio::test]
 async fn wasm_package_enables_without_an_os_sandbox_runner() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let workspace = tempfile::tempdir().unwrap();
     let package = tempfile::tempdir().unwrap();
@@ -782,7 +782,7 @@ impl PluginVault for &Racing {
 
 #[tokio::test]
 async fn settings_change_racing_a_revocation_saves_nothing() {
-    let pg = Pg::start();
+    let pg = Pg::migrated();
     let pool = migrated(&pg.url).await;
     let workspace = tempfile::tempdir().unwrap();
     let vault = Racing {

@@ -18,7 +18,7 @@ use axum::http::StatusCode;
 use octipus_tools::egress_proxy::{EgressKey, HOST_API_EGRESS_HEADER, HOST_API_EGRESS_KEY_HEADER};
 use serde_json::{Value, json};
 
-use super::tests::{USER, WS, app, grant, send, start_pg_as};
+use super::tests::{USER, WS, app, grant, send, start_pg};
 use super::{mint_host_token, now_ms};
 
 const USER2: &str = "7a000000-0000-4000-8000-000000000002";
@@ -41,7 +41,7 @@ fn refused(out: &(StatusCode, Value, Option<String>), status: StatusCode, code: 
 #[tokio::test]
 #[allow(clippy::too_many_lines)] // one container, the three modes
 async fn each_isolation_mode_reaches_only_its_own_data_and_grants_issue67() {
-    let (_pg, pool) = start_pg_as("isolation").await;
+    let (_pg, pool) = start_pg().await;
     let store = r#"{"quotaBytes":4096}"#;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO users (id, username, is_admin) VALUES ('{USER}', 'iso1', false), ('{USER2}', 'iso2', false);

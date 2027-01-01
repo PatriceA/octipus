@@ -817,7 +817,7 @@ fn same(rust: &Value, node: &Value) -> bool {
 
 #[tokio::test]
 async fn lane_routing_matches_node_on_a_seeded_registry() {
-    let pg = common::Pg::start();
+    let pg = common::Pg::migrated();
     let pool = PgPool::connect(&pg.url).await.unwrap();
     let migrations =
         octipus_db::read_migrations(&common::repo_root().join(octipus_db::MIGRATIONS_DIR)).unwrap();

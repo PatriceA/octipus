@@ -1821,7 +1821,7 @@ async fn a_write_during_the_purge_fails() {
     let state = Arc::clone(&w.state);
     let sweep = tokio::spawn(async move { super::sweep(&state).await });
     for _ in 0..200 {
-        let waits: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%spend_budgets%')")
+        let waits: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%spend_budgets%')")
             .fetch_one(&w.pool).await.unwrap();
         if waits {
             break;

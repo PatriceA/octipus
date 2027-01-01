@@ -126,7 +126,7 @@ async fn exports_a_workspace_in_every_format() {
 
 #[tokio::test]
 async fn the_stored_workspace_root_wins_over_the_variable() {
-    let pg = common::Pg::start();
+    let pg = common::Pg::migrated();
     let mut db = <sqlx::PgConnection as sqlx::Connection>::connect(&pg.url)
         .await
         .unwrap();
