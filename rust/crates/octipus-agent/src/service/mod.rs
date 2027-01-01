@@ -420,6 +420,17 @@ impl MessageResult {
         }
     }
 
+    fn refused_before_start(session_id: &str, why: &str) -> Self {
+        let mut result = Self::plain(
+            format!("Turn not started: {why}"),
+            Some(session_id),
+            Classification::fixed("casual", 0.0),
+        )
+        .failed();
+        result.not_started = true;
+        result
+    }
+
     fn stored_as(mut self, id: Option<String>) -> Self {
         self.message_id = id;
         self
@@ -1257,14 +1268,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             .flatten()
         {
             if let Err(why) = check().await {
-                let mut r = MessageResult::plain(
-                    format!("Turn not started: {why}"),
-                    Some(session_id),
-                    Classification::fixed("casual", 0.0),
-                )
-                .failed();
-                r.not_started = true;
-                return r;
+                return MessageResult::refused_before_start(session_id, &why);
             }
         }
         // A command outside the conversation lock: `/compact` takes it itself.
@@ -1382,6 +1386,12 @@ impl<F: RootAgentFactory> AgentService<F> {
                     .await;
             }
         };
+        if session.context.get("previousCompanion") == Some(&Value::Bool(true)) {
+            return MessageResult::refused_before_start(
+                session_id,
+                "This is a previous Companion chat. Open the current Companion to continue.",
+            );
+        }
         // "go" after an `/intake` brief runs the brief as the model's input
         // (the plan execution of Node's `handleMessage`); the stored user row
         // stays what was typed. The brief is cleared first, so a failed clear

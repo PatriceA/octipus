@@ -320,13 +320,17 @@ goes to it as placeholders, as to any remote model.
 ### An older screenshot conversation is stuck at level 4
 
 Older unclassified uploads may already have raised a conversation to level 4.
-That label records what the conversation has held; changing a document's label
-or a later attachment choice does not lower it. There is currently no supported
-control to lower an existing session's recorded level. To continue in that same
-session, set up a local model ([what it needs](#what-it-needs-to-be-on)). A vendor CLI is not a local model.
-Alternatively, start a new conversation and classify the screenshots as Public
-or Internal before sending, after checking they contain no sensitive information.
-Do not edit the database label: running processes and previous CLI contexts may
-still retain content from the original conversation.
+Editing one message, clearing the screen or changing a file label cannot
+remove copies from tool results, summaries or existing model conversations.
 
-**Last updated 2026-12-28.** Checked against the Rust source. Examples were reviewed in code without running a live instance.
+- To keep working with the protected material, [set up a local model](#what-it-needs-to-be-on).
+- For other work, choose **Start fresh** in a protected web chat. In Companion,
+  choose **New request**. Your new Companion keeps the configured model and
+  tools. The previous chat stays in Sessions with its original protection.
+- To remove the entire previous chat instead, choose **Delete this chat…**
+  and confirm **Delete chat and start fresh**. This deletes the session and
+  its run history. Files and records in the workspace are separate.
+
+A fresh chat gets a new identity. No transcript, draft, summary or CLI
+conversation is copied from the old chat. Re-enter only safe context.
+Accessing protected material again can require a local model again.

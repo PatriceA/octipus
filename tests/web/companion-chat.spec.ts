@@ -108,16 +108,18 @@ test('floating Companion remains available on a phone without a session drawer',
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('a protected Companion can take a separate request without carrying over its draft or history', async ({ authenticatedPage: page }) => {
+test('New request stays with Companion without carrying over a protected draft or history', async ({ authenticatedPage: page }) => {
   await setup(page);
-  const requestId = 'independent-request';
-  const protectedReply = 'This conversation holds strictly confidential content (protection level 4), which stays on local models.';
+  const requestId = 'fresh-companion';
+  const protectedReply = 'Protected history';
   await page.route(`**/api/sessions/${controller}/messages?**`, route => json(route, 200, {
-    messages: [{ id: 'protected-reply', role: 'assistant', content: protectedReply }],
+    protectionLevel: 4, messages: [{ id: 'protected-reply', role: 'assistant', content: protectedReply }],
   }));
   const creations: unknown[] = [];
-  await page.route('**/api/sessions', route => {
-    if (route.request().method() !== 'POST') return route.fallback();
+  await page.route('**/api/companion/settings', route => json(route, 200, {
+    ...settings, supervisorSessionId: creations.length ? requestId : controller,
+  }));
+  await page.route(`**/api/sessions/${controller}/restart`, route => {
     creations.push(route.request().postDataJSON());
     return json(route, 200, { id: requestId });
   });
@@ -138,29 +140,24 @@ test('a protected Companion can take a separate request without carrying over it
   await panel.getByRole('textbox', { name: 'Message Companion' }).fill('Draft about the protected work');
 
   await panel.getByRole('button', { name: 'New request' }).click();
-  const input = panel.getByRole('textbox', { name: 'Your request' });
+  const input = panel.getByRole('textbox', { name: 'Message Companion' });
   await expect(input).toHaveValue('');
   await expect(panel.getByText(protectedReply)).toHaveCount(0);
   await input.fill(request);
-  await panel.getByRole('button', { name: 'Send request' }).click();
+  await panel.getByRole('button', { name: 'Send to Companion' }).click();
   await expect(panel.getByRole('button', { name: 'Retry send' })).toBeVisible();
   await expect(input).toHaveValue('');
   await panel.getByRole('button', { name: 'Retry send' }).click();
   await expect(panel.getByText('I can check that.')).toBeVisible();
-  expect(creations).toEqual([{ title: 'New Chat', channelType: 'webchat', channelId: expect.any(String) }]);
+  expect(creations).toEqual([{ companion: true, deletePrevious: false }]);
   expect(sent).toHaveLength(2);
   expect(sent[0]).toEqual({ sessionId: requestId, message: request, outputMode: 'inline', turnId: expect.any(String) });
   expect(sent[1]).toEqual(sent[0]);
 
-  await panel.getByRole('button', { name: 'Back to Companion chat' }).click();
-  await expect(panel.getByText(protectedReply)).toBeVisible();
-  await expect(panel.getByRole('textbox', { name: 'Message Companion' })).toHaveValue('Draft about the protected work');
-  await panel.getByRole('button', { name: 'Resume request' }).click();
-  await expect(panel.getByText('I can check that.')).toBeVisible();
   await expect(page).toHaveURL(/session=sess-1$/);
   await input.fill('Also include the seller and total price.');
   await panel.getByRole('link', { name: 'Open full chat' }).click();
-  await expect(page.locator(`[data-chat-session="${requestId}"]`).getByPlaceholder('Send a message or change direction...'))
+  await expect(page.locator(`[data-chat-session="${requestId}"]`).getByPlaceholder('Plan work, check progress, or park an idea...'))
     .toHaveValue('Also include the seller and total price.');
 });
 
@@ -237,4 +234,68 @@ for (const theme of ['light', 'dark']) test(`floating Companion has readable con
   const { default: AxeBuilder } = await import('@axe-core/playwright');
   const audit = await new AxeBuilder({ page }).include('.desktop-companion-dialog').withRules(['color-contrast']).analyze();
   expect(audit.violations, JSON.stringify(audit.violations.map(v => v.nodes))).toEqual([]);
+});
+
+test('deleting a protected chat needs confirmation and an error leaves it open', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.route('**/api/sessions/sess-1/messages?**', route => json(route, 200, {
+    protectionLevel: 4, messages: [{ id: 'm', role: 'user', content: 'Keep until confirmed', createdAt: new Date().toISOString() }],
+  }));
+  const requests: unknown[] = [];
+  await page.route('**/api/sessions/sess-1/restart', route => {
+    requests.push(route.request().postDataJSON());
+    return requests.length === 1 ? json(route, 409, { error: 'Stop the current turn first.' })
+      : json(route, 200, { id: 'clean-chat', title: 'New Chat', status: 'active', messageCount: 0 });
+  });
+  await page.goto('/chat?session=sess-1');
+  const remove = page.getByRole('button', { name: 'Delete this chat…' });
+  await remove.click();
+  const confirm = page.getByRole('group', { name: 'Delete previous conversation' });
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  expect(requests).toEqual([]);
+  await remove.click();
+  await confirm.getByRole('button', { name: 'Delete chat and start fresh' }).click();
+  await expect(page.getByText('Stop the current turn first.')).toBeVisible();
+  await expect(page.getByText('Keep until confirmed', { exact: true })).toBeVisible();
+  await confirm.getByRole('button', { name: 'Delete chat and start fresh' }).click();
+  await expect(page).toHaveURL(/session=clean-chat/);
+  expect(requests).toEqual(Array(2).fill({ companion: false, deletePrevious: true }));
+  await expect(page.getByText('Keep until confirmed', { exact: true })).toHaveCount(0);
+});
+
+test('previous Companion history points to the current coordinator', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.route('**/api/sessions/sess-1/messages?**', route => json(route, 200, {
+    protectionLevel: 4, previousCompanion: true, messages: [],
+  }));
+  await page.goto('/chat?session=sess-1');
+  const current = page.getByRole('button', { name: 'Open current Companion' });
+  await expect(current).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start fresh' })).toHaveCount(0);
+  await current.click();
+  await expect(page.getByPlaceholder('Plan work, check progress, or park an idea...')).toBeVisible();
+});
+
+test('a protected full Companion chat starts fresh on a phone and keeps its identity after reload', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  let current = controller;
+  await page.route('**/api/companion/settings', route => json(route, 200, { ...settings, supervisorSessionId: current }));
+  await page.route(`**/api/sessions/${controller}/messages?**`, route => json(route, 200, { protectionLevel: 4, messages: [] }));
+  await page.route(`**/api/sessions/${controller}/restart`, route => {
+    expect(route.request().postDataJSON()).toEqual({ companion: true, deletePrevious: false });
+    current = 'next-companion';
+    return json(route, 200, { id: current, title: 'Companion project coordination', status: 'active', messageCount: 0 });
+  });
+  await page.goto(`/chat?session=${controller}`);
+  const input = page.getByPlaceholder('Plan work, check progress, or park an idea...');
+  await input.fill('Sensitive unsent draft');
+  await expect(page.getByText('Protected conversation.')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'New request' }).click();
+  await expect(page).toHaveURL(/session=next-companion/);
+  await expect(input).toHaveValue('');
+  await expect(page.getByText('Protected conversation.')).toHaveCount(0);
+  await page.reload();
+  await expect(input).toHaveValue('');
 });

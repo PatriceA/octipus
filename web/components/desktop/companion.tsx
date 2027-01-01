@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
@@ -9,9 +9,8 @@ import { STILL_RUNNING, useCompanionConversation } from '@/hooks/useCompanionCon
 import { useAuth } from '@/lib/auth-context';
 import { api } from '@/lib/api';
 import { useGatewayStatus } from '@/lib/gateway-context';
-import { randomId } from '@/lib/random-id';
+import { FreshConversation } from '@/components/chat/fresh-conversation';
 import { useWorkspace } from '@/lib/workspace-context';
-import { launcherSessionsKey } from './launcher-sessions';
 import { SessionLink } from './session-link';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { type CompanionPosition, useDesktopCompanion } from '@/components/companion/desktop-presence-store';
@@ -45,35 +44,14 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const connection = useGatewayStatus();
   const controller = settings.data?.supervisorSessionId;
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [showRequest, setShowRequest] = useState(false);
-  const requestKey = useRef<string | null>(null);
-  const cache = useQueryClient();
-  const newRequest = useMutation({
-    mutationFn: () => {
-      if (api.getWorkspaceId() !== workspaceId) throw new Error('The workspace changed. Try again in the current workspace.');
-      const key = requestKey.current ??= randomId();
-      return api.post<{ id: string }>('/sessions', {
-        channelType: 'webchat',
-        channelId: `chat-${key}`,
-        title: 'New Chat',
-      }, { 'Idempotency-Key': key });
-    },
-    onSuccess: ({ id }) => {
-      requestKey.current = null;
-      void cache.invalidateQueries({ queryKey: launcherSessionsKey(workspaceId) });
-      if (api.getWorkspaceId() === workspaceId) {
-        setRequestId(id);
-        setShowRequest(true);
-      }
-    },
-  });
-  const id = showRequest ? requestId : controller;
+  const id = controller;
+  const showRequest = !!id && requestId === id;
   // Background Work owns the fetches for this workspace. The companion only reads its cache.
   const snapshot = useQuery<{ sessions: WorkspaceRun[] }>({
     queryKey: ['workspace-live-work', workspaceId],
     enabled: false,
   });
-  const { conversation, messages, text, setText, sending: busy, unsent, stillRunning, error, send, retry } = useCompanionConversation({
+  const { conversation, messages, text, setText, sending: busy, restarting, unsent, stillRunning, error, send, retry } = useCompanionConversation({
     workspaceId, sessionId: id, active: open, limit: 12, separateDraft: showRequest,
   });
 
@@ -152,16 +130,9 @@ function Companion({ workspaceId }: { workspaceId: string }) {
         {working.length > 0 && <Link href="/agents" onClick={() => setOpen(false)} className="block text-sm text-primary">
           {working.length} {working.length === 1 ? 'session' : 'sessions'} working
         </Link>}
-        {controller && <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-primary">
-            <button type="button" className="underline disabled:opacity-50" disabled={newRequest.isPending}
-              onClick={() => newRequest.mutate()} title="Start a work session without the Companion chat history">New request</button>
-            {requestId && <button type="button" className="underline disabled:opacity-50" disabled={newRequest.isPending}
-              onClick={() => { newRequest.reset(); setShowRequest(!showRequest); }}>{showRequest ? 'Back to Companion chat' : 'Resume request'}</button>}
-          </div>
-          {showRequest && <p className="text-xs text-on-surface-variant">This request starts with an empty conversation. Its replies appear here and in Sessions.</p>}
-          {newRequest.isError && <p role="alert" className="text-sm text-error">{newRequest.error.message}</p>}
-        </div>}
+        {id && <FreshConversation workspaceId={workspaceId} sessionId={id} companion
+          protectedChat={(conversation.data?.protectionLevel ?? 0) >= 3}
+          busy={busy || stillRunning} onStarted={created => setRequestId(created.id)} />}
         {id && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
           {messages.length || unsent !== null ? <div className="max-h-40 space-y-2 overflow-auto text-sm" role="log" aria-label={showRequest ? 'Request messages' : 'Recent companion messages'}>
             {messages.map(message => <p key={message.id} className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2">
@@ -171,16 +142,16 @@ function Companion({ workspaceId }: { workspaceId: string }) {
             {stillRunning && <p className="text-on-surface-variant">{STILL_RUNNING}</p>}
           </div> : null}
           {conversation.isError && <p role="status" className="text-xs">Conversation could not refresh.</p>}
-          <label className="block text-sm">{showRequest ? 'Your request' : 'Message Companion'}
+          <label className="block text-sm">Message Companion
             <textarea value={text} onChange={event => setText(event.target.value)} rows={2} maxLength={CHAT_MESSAGE_MAX_CHARS}
               className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-low p-2 text-sm" />
           </label>
           {error && <p role="alert" className="text-sm text-error">{error}</p>}
-          {retry && <button type="button" className="text-sm text-primary underline" onClick={() => void retry()}>Retry send</button>}
+          {retry && <button type="button" disabled={restarting} className="text-sm text-primary underline" onClick={() => void retry()}>Retry send</button>}
           <div className="flex items-center justify-between gap-2">
-            <button type="submit" disabled={!text.trim() || busy || !!retry}
+            <button type="submit" disabled={!text.trim() || busy || restarting || !!retry}
               className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-on-primary disabled:opacity-50">
-              {busy ? 'Waiting for reply…' : showRequest ? 'Send request' : 'Send to Companion'}
+              {busy ? 'Waiting for reply…' : 'Send to Companion'}
             </button>
             <SessionLink className="text-sm text-primary" href={`/chat?session=${encodeURIComponent(id)}`} onClick={() => setOpen(false)}>Open full chat</SessionLink>
           </div>

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { CompanionAppearance } from '../../../src/shared/companion';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
+import { FreshConversation } from '@/components/chat/fresh-conversation';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { CompanionSetup } from '@/components/companion/supervision-settings';
 import { SessionLink } from '@/components/desktop/session-link';
@@ -20,7 +21,7 @@ export function ProjectConversation({ workspaceId, shown }: { workspaceId: strin
   const { data: persona } = useQuery({ queryKey: ['persona', 'me'], queryFn: () => api.get<{ appearance?: CompanionAppearance }>('/persona') });
   const on = !!settings.data?.enabled && !!settings.data.supervisorSessionId;
   const sessionId = settings.data?.supervisorSessionId;
-  const { conversation, messages, text: message, setText: setMessage, sending, unsent, stillRunning, error: unsentReason, send } = useCompanionConversation({ workspaceId, sessionId, active: on, shown: on && shown, limit: 30 });
+  const { conversation, messages, text: message, setText: setMessage, sending, restarting, unsent, stillRunning, error: unsentReason, send } = useCompanionConversation({ workspaceId, sessionId, active: on, shown: on && shown, limit: 30 });
   // Without Companion the box takes ideas for the to-dos. They are no messages
   // to it: only turning it on makes one of what is still in the box.
   const [idea, setIdea] = useSessionValue('project-idea', null, '');
@@ -49,7 +50,7 @@ export function ProjectConversation({ workspaceId, shown }: { workspaceId: strin
     const sizes = new ResizeObserver(settle);
     sizes.observe(element);
     return () => sizes.disconnect();
-  }, [on, last, sending, unsent, stillRunning]);
+  }, [on, last, sending, restarting, unsent, stillRunning]);
 
   async function saveForLater() {
     const todo = text.trim();
@@ -90,6 +91,8 @@ export function ProjectConversation({ workspaceId, shown }: { workspaceId: strin
       {unsent !== null && <article data-role="user"><strong>You</strong><p className="whitespace-pre-wrap">{unsent}</p></article>}
       {(sending || stillRunning) && <p className="project-empty">{sending ? 'Companion is working on a reply…' : STILL_RUNNING}</p>}
     </div>}
+    {on && sessionId && <FreshConversation sessionId={sessionId} workspaceId={workspaceId} companion
+      protectedChat={(conversation.data?.protectionLevel ?? 0) >= 3} busy={sending || stillRunning} />}
     <form onSubmit={event => { event.preventDefault(); submit(); }}>
       <label htmlFor="project-message">{on ? 'Message Companion' : 'Idea for later'}</label>
       <textarea id="project-message" rows={3} value={text} maxLength={CHAT_MESSAGE_MAX_CHARS} disabled={saving}
@@ -103,7 +106,7 @@ export function ProjectConversation({ workspaceId, shown }: { workspaceId: strin
       {on && connection !== 'connected' && <p role="status" className="project-saved">Reconnecting live updates…</p>}
       <div className="project-actions">
         <button type="button" className="desk-secondary" disabled={!text.trim() || saving} onClick={() => void saveForLater()}><ClipboardList size={16} aria-hidden />Save for later</button>
-        {on && <button type="submit" className="desk-primary" disabled={!text.trim() || saving || sending}><Send size={16} aria-hidden />{sending ? 'Waiting for reply…' : 'Send to Companion'}</button>}
+        {on && <button type="submit" className="desk-primary" disabled={!text.trim() || saving || sending || restarting}><Send size={16} aria-hidden />{sending ? 'Waiting for reply…' : 'Send to Companion'}</button>}
       </div>
     </form>
   </section>;

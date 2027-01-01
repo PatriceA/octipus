@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useState } from 'react';
+import { useRestarting } from '@/components/chat/fresh-conversation';
 import { useSessionValue } from '@/components/chat/use-session-value';
 import { api, ApiError } from '@/lib/api';
 import { useAnswerShownHere } from '@/lib/notified';
@@ -48,7 +49,8 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   separateDraft?: boolean;
 }) {
   const session = sessionId ?? null;
-  const [text, setText] = useSessionValue(separateDraft ? 'text' : 'companion-message', separateDraft ? session : null, '');
+  const restarting = useRestarting(session);
+  const [text, setText] = useSessionValue(separateDraft ? 'text' : 'companion-message', session, '');
   const [outgoing, setOutgoing] = useSessionValue<Outgoing | null>('companion-outgoing', session, null);
   const [error, setError] = useSessionValue('companion-error', session, '');
   // Messages whose end is not known: sending one again takes the same key.
@@ -61,7 +63,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   const cache = useQueryClient();
   const conversation = useQuery({
     queryKey: ['companion-messages', workspaceId, sessionId, limit],
-    queryFn: () => api.get<{ messages: CompanionMessage[] }>(
+    queryFn: () => api.get<{ messages: CompanionMessage[]; protectionLevel?: number }>(
       `/sessions/${encodeURIComponent(sessionId!)}/messages?roles=user,assistant&page=true&limit=${limit}`,
     ),
     enabled: active && !!sessionId,
@@ -99,7 +101,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   }
 
   async function send(message: string) {
-    if (!sessionId || !message || sending) return;
+    if (!sessionId || !message || sending || restarting) return;
     const earlier = unsettled[message];
     // Once answered, the same words are a new message.
     const known = !!earlier && earlier.after !== undefined && stored(messages, earlier).answered;
@@ -137,7 +139,7 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
   }
 
   return {
-    conversation, messages, text, setText, sending,
+    conversation, messages, text, setText, sending, restarting,
     send: () => { if (retryMessage === null) return send(text.trim()); },
     retry: retryMessage === null ? null : () => send(retryMessage),
     error: error === LOST && unsettled[text.trim()] ? LOST + NOT_TWICE : error,

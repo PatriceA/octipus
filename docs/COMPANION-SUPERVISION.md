@@ -6,7 +6,9 @@ Companion chat is optional. Open it from the highlighted card above the chat ses
 
 In a workspace other than your default one, the conversation is also on the [project home](WORKSPACE_DESK.md#project-home), next to your goals and chats grouped by what they need. With Companion off, that page offers the shortest start: choose a model, then **Coordinate**.
 
-For work unrelated to the coordination conversation, choose **New request** in the floating Companion. It opens an ordinary work session in the same workspace and takes only what you enter in its own composer. The session uses the workspace's normal model routing and protection checks. This also works when the coordination conversation requires a local model. **Back to Companion chat** returns to the saved coordination history, and the request stays available in Sessions.
+Choose **New request** in the floating Companion or on the project home to start a fresh Companion conversation. It becomes the current chat in this workspace. The saved model, permissions, goals and tools remain available. Companion answers directly when it can. With coordination or repair enabled, it can start a separate work session when a task needs one.
+
+The earlier chat stays in Sessions as history. **Open current Companion** takes you back to the coordinator. No earlier messages, summaries, CLI conversation or draft are copied. For a [protected chat](PROTECTION-LEVELS.md#an-older-screenshot-conversation-is-stuck-at-level-4), you can also delete the old conversation after confirmation.
 
 ## Start using it
 

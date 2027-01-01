@@ -99,6 +99,7 @@ runs; a crashed run frees its key after 15 minutes.
 | GET, POST | `/api/sessions/:id/pull-requests` | A chat's pull requests and what settling it did; link one `{url}` |
 | DELETE | `/api/sessions/:id/pull-requests/:pullRequestId` | Unlink it |
 | GET | `/api/sessions/:id/messages` | Get session messages. A row's `metadata.attachments` lists its files: `{type: image\|audio\|file, path, filename, mimeType, size, source: user\|assistant}` |
+| POST | `/api/sessions/:id/restart` | Owner only. Send `{companion: boolean, deletePrevious: boolean}` for a fresh web chat. Companion requires the current supervisor ID and preserves the saved binding. The previous session is deleted only on explicit request. An ineligible or busy chat returns 409. |
 | POST | `/api/sessions/:id/branch` | Start a new chat from a message: `{messageId}`. Answers the new session, which holds a copy of the conversation up to and including that message ([rules](CHAT-CONTINUITY.md#branch)). `409` with the reason when the chat cannot be branched there; `404` when it is not your own |
 | POST | `/api/sessions/:id/attachments` | Upload files for a message (multipart `files`, ≤ 10 files of ≤ 10 MB): `{uploaded: [{path, name, size}]}`. Pass the paths as `fileRefs` of the message |
 | GET | `/api/sessions/:id/apps/:appId` | The page of an [MCP App](MCP-INTEGRATION.md#mcp-apps-a-page-under-the-answer) of an answer (`metadata.mcpApps`): `{ html }`, read from its server; 409 when the server cannot give it |
