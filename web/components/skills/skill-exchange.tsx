@@ -308,7 +308,7 @@ export function ImportSkillsDialog({ isAdmin, onClose }: { isAdmin: boolean; onC
           <div className="flex gap-1.5" role="tablist">
             {(['file', 'paste', ...(isAdmin ? ['url' as const] : []), 'registry'] as SourceKind[]).map((k) => (
               <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); setPreview(null); }}
-                className={cn('px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer', kind === k ? 'bg-primary text-on-surface' : 'bg-surface-container-high text-on-surface-variant')}>
+                className={cn('px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer', kind === k ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant')}>
                 {SOURCE_LABELS[k]}
               </button>
             ))}

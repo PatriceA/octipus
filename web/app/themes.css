@@ -1,0 +1,215 @@
+.design-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: .75rem;
+}
+.design-option {
+  position: relative;
+  cursor: pointer;
+  overflow: hidden;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--control-radius, .8rem);
+  background: var(--color-surface);
+  font-size: .8125rem;
+  font-weight: 600;
+  text-align: center;
+}
+.design-option img { width: 100%; aspect-ratio: 1.65; object-fit: cover; }
+.design-option span { display: block; padding: .625rem .125rem; }
+.design-option svg {
+  position: absolute;
+  top: .4rem;
+  right: .4rem;
+  padding: .2rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: 0 0 0 2px var(--color-on-primary);
+}
+.design-option:hover { border-color: var(--color-primary); }
+.design-option:has(:checked) {
+  box-shadow: 0 0 0 2px var(--color-primary);
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+.design-option:has(:focus-visible) { outline: 2px solid var(--color-primary); outline-offset: 4px; }
+
+:root[data-design=pink] {
+  --wallpaper: url('/themes/pink.webp');
+  --paper: #fff3f9;
+  --night: #271020;
+  --ink: #a50d60;
+  --glow: #ff93ca;
+  --detail: #ffd1ed;
+  --companion: #84347d;
+  --desk-radius: 2rem;
+  --control-radius: 1.5rem;
+  --display-face: var(--font-sans);
+}
+:root[data-design=pixel] {
+  --wallpaper: url('/themes/pixel.webp');
+  --paper: #f5f2ff;
+  --night: #17152e;
+  --ink: #5434b2;
+  --glow: #bca8ff;
+  --detail: #7ff7ff;
+  --companion: #075d79;
+  --desk-radius: 0px;
+  --control-radius: 0px;
+  --display-face: var(--font-mono);
+}
+:root[data-design=fire] {
+  --wallpaper: url('/themes/fire.webp');
+  --paper: #fff5ee;
+  --night: #241511;
+  --ink: #ad3612;
+  --glow: #ff9968;
+  --detail: #ffdb9a;
+  --companion: #87460c;
+  --desk-radius: .25rem;
+  --control-radius: .25rem;
+  --display-face: system-ui, sans-serif;
+}
+:root[data-design=jade] {
+  --wallpaper: url('/themes/jade.webp');
+  --paper: #f3f8f1;
+  --night: #10241e;
+  --ink: #166249;
+  --glow: #80dfb6;
+  --detail: #ffe4a0;
+  --companion: #735421;
+  --desk-radius: 1rem;
+  --control-radius: .65rem;
+  --display-face: Georgia, serif;
+}
+
+/* Keep task status, errors and warnings on their established semantic colors. */
+:root[data-design]:not([data-design=ocean]) {
+  --color-background: var(--paper);
+  --color-surface: white;
+  --color-primary: var(--ink);
+  --color-secondary: var(--companion);
+  --color-on-primary: white;
+  --color-on-surface: var(--night);
+  --tint: var(--ink);
+  --color-surface-container-lowest: white;
+  &.dark {
+    --color-background: var(--night);
+    --color-surface: color-mix(in srgb, var(--night), var(--glow) 6%);
+    --color-primary: var(--glow);
+    --color-secondary: var(--detail);
+    --color-on-primary: var(--night);
+    --color-on-surface: var(--paper);
+    --tint: var(--glow);
+    --color-surface-container-lowest: var(--night);
+  }
+  --color-foreground: var(--color-on-surface);
+  --color-on-surface-variant: color-mix(in srgb, var(--color-on-surface) 75%, var(--color-background));
+  --color-surface-container-low: color-mix(in srgb, var(--color-surface), var(--tint) 3%);
+  --color-surface-container: color-mix(in srgb, var(--color-surface), var(--tint) 6%);
+  --color-surface-container-high: color-mix(in srgb, var(--color-surface), var(--tint) 10%);
+  --color-surface-container-highest: color-mix(in srgb, var(--color-surface), var(--tint) 15%);
+  --color-surface-variant: var(--color-surface-container-high);
+  --color-surface-dim: var(--color-background);
+  --color-surface-bright: var(--color-surface);
+  --color-surface-tint: var(--color-primary);
+  --color-outline: color-mix(in srgb, var(--color-on-surface) 60%, var(--color-background));
+  --color-outline-variant: color-mix(in srgb, var(--color-on-surface) 23%, var(--color-background));
+  --color-primary-container: color-mix(in srgb, var(--color-surface), var(--color-primary) 19%);
+  --color-secondary-container: color-mix(in srgb, var(--color-surface), var(--color-secondary) 15%);
+  --color-primary-fixed: var(--color-primary);
+  --color-primary-dim: var(--color-primary);
+  --color-primary-fixed-dim: var(--color-primary);
+  --color-on-primary-fixed: var(--color-on-primary);
+  --color-on-primary-fixed-variant: var(--color-on-surface);
+  --color-on-primary-container: var(--color-on-surface);
+  --color-secondary-fixed: var(--color-secondary);
+  --color-secondary-dim: var(--color-secondary);
+  --color-secondary-fixed-dim: var(--color-secondary);
+  --color-on-secondary: var(--color-on-primary);
+  --color-on-secondary-fixed: var(--color-on-primary);
+  --color-on-secondary-fixed-variant: var(--color-on-surface);
+  --color-on-secondary-container: var(--color-on-surface);
+  --color-companion-paper: var(--color-secondary-container);
+  --color-on-companion-paper: var(--color-on-surface);
+  --desk-glass: color-mix(in srgb, var(--color-background) 97%, transparent);
+  --home-detail: var(--detail);
+  --shade: color-mix(in srgb, var(--night) 88%, transparent);
+
+  & .workspace-shell, & .entry-wallpaper, &.dark .guide-wallpaper {
+    background: var(--night) var(--wallpaper) 65% center / cover no-repeat;
+  }
+  & :is(.workspace-dock, .workspace-account, .entry-wallpaper > div, .workspace-home-content) {
+    border-radius: var(--desk-radius);
+  }
+  & :is(.workspace-search input, .workspace-home-action, .workspace-home-toggle,
+    .workspace-dock > *, .preferences-categories a, .settings-search, .settings-detail select,
+    .desk-primary, .desk-secondary, [data-testid=daily-brief]) {
+    border-radius: var(--control-radius);
+  }
+  & .workspace-dock > .workspace-launch-button { background: var(--ink); }
+  & .workspace-account { border-color: var(--color-outline-variant); }
+  & .workspace-search input, & .workspace-home-toggle {
+    background: var(--shade);
+    border: 1px solid color-mix(in srgb, var(--detail) 35%, transparent);
+  }
+  & .workspace-search:focus-within input { border-color: var(--glow); background: var(--night); }
+  & .workspace-search > div > svg, & .workspace-search input:focus { color: var(--paper); }
+  & .workspace-home { padding: 4.25rem .75rem 1rem; color: var(--paper); }
+  & .workspace-home-content {
+    background: color-mix(in srgb, var(--night) 80%, transparent);
+    backdrop-filter: blur(16px);
+    border: 1px solid color-mix(in srgb, var(--detail) 28%, transparent);
+    padding: clamp(1rem, 3cqi, 2.25rem);
+    text-shadow: none;
+  }
+  & .workspace-home-links { gap: .2rem 1rem; }
+  & :is(.workspace-date, .workspace-home-links) { color: var(--detail); }
+  & .workspace-home-action {
+    background: var(--shade);
+    border-color: color-mix(in srgb, var(--glow) 44%, transparent);
+    padding-inline: clamp(.65rem, 2cqi, 1.15rem);
+  }
+  & :is(.workspace-home-action, .workspace-home-toggle):hover {
+    background: color-mix(in srgb, var(--night), var(--glow) 24%);
+  }
+  & .workspace-home-action.primary { background: var(--glow); color: var(--night); font-weight: 800; }
+  & .workspace-home-action.primary:hover { background: color-mix(in srgb, var(--glow), white 30%); }
+  & :is(.workspace-home-action, .workspace-home-toggle):focus-visible { outline-color: var(--detail); }
+  & :is(h1, .notes-title, .settings-detail > div > h2:first-child, .workspace-page-title) {
+    font-family: var(--display-face);
+  }
+  & .workspace-home h1 { font-size: clamp(2rem, 4cqi, 3.25rem); margin-block: .6rem 1.5rem; }
+}
+
+@container (min-width: 56rem) {
+  :root[data-design]:not([data-design=ocean]) .workspace-home {
+    justify-items: start;
+    padding: 2rem 0 2rem 5cqi;
+  }
+}
+:root[data-design=pink] :is(.workspace-home h1, .settings-detail h2) { font-weight: 800; }
+:root[data-design=pixel] :is(.workspace-date, .workspace-home-action, .desktop-pane-bar, .font-label) {
+  font-family: var(--font-mono);
+}
+:root[data-design=pixel] .workspace-home h1 {
+  font-size: clamp(1.75rem, 3cqi, 2.5rem);
+  text-transform: uppercase;
+  font-weight: 800;
+  text-shadow: 3px 3px var(--ink);
+}
+:root[data-design=pixel] :is(.workspace-home-content, .workspace-dock, .desktop-pane:not([data-home])) {
+  border: 2px solid var(--glow);
+  box-shadow: 4px 4px var(--ink);
+}
+:root[data-design=pixel] .workspace-home-action.primary { box-shadow: 3px 3px var(--detail); }
+:root[data-design=fire] :is(.workspace-home h1, .settings-detail h2) {
+  font-weight: 850;
+  font-style: italic;
+}
+:root[data-design=fire] :is(.workspace-home-content, .desktop-pane:not([data-home])) {
+  border-inline-start: 4px solid var(--glow);
+}
+:root[data-design=jade] .workspace-home-content {
+  border-block: 3px double var(--detail);
+}

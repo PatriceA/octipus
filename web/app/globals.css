@@ -19,6 +19,7 @@
 @import './todos.css';
 @import './notes.css';
 @import './today.css';
+@import './themes.css';
 
 @custom-variant dark (&:is(.dark *));
 
