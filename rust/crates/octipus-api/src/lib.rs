@@ -321,6 +321,12 @@ impl AppState {
         self.gateway.get()
     }
 
+    /// The agents of this process, once the agent host runs.
+    #[must_use]
+    pub fn agent_manager(&self) -> Option<&octipus_agent::agent_manager::AgentManager> {
+        Some(&self.agents.get()?.service.runner.manager)
+    }
+
     /// The gateway's c2s handler, once [`router`] built the gateway over the
     /// database (install the agent service on it for the chat frames).
     #[must_use]

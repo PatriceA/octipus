@@ -272,6 +272,10 @@ struct Counters {
     tool_errors: u64,
     files_changed: u64,
     by_name: Map<String, Value>,
+    /// The latest tool call, and the file changes each call announced: they
+    /// are known from its input, and taken back when it fails.
+    tool_id: String,
+    files_by_tool: HashMap<String, u64>,
 }
 
 type BridgedFn = Box<dyn Fn(&str) -> bool + Send + Sync>;
@@ -429,9 +433,11 @@ impl CliOutputParser {
         let bridged = tool_name
             .filter(|n| !n.is_empty())
             .is_some_and(|n| self.is_bridged_tool.as_ref().is_some_and(|f| f(n)));
+        let id = data.get("id").and_then(Value::as_str).unwrap_or_default();
         if !bridged {
             match data.get("type").and_then(Value::as_str) {
                 Some("cli_tool_use") => {
+                    id.clone_into(&mut self.counters.tool_id);
                     let name = tool_name.unwrap_or("");
                     if truthy(data.get("commandExecution")) || CLI_COMMAND_TOOLS.contains(&name) {
                         self.counters.commands_run += 1;
@@ -449,8 +455,14 @@ impl CliOutputParser {
                 }
                 Some("cli_tool_result") if truthy(data.get("isError")) => {
                     self.counters.tool_errors += 1;
+                    self.counters.files_changed -=
+                        self.counters.files_by_tool.remove(id).unwrap_or(0);
                 }
-                Some("file_change") => self.counters.files_changed += 1,
+                Some("file_change") => {
+                    self.counters.files_changed += 1;
+                    let call = self.counters.tool_id.clone();
+                    *self.counters.files_by_tool.entry(call).or_default() += 1;
+                }
                 _ => {}
             }
         }
@@ -1574,6 +1586,7 @@ impl CliOutputParser {
                 );
             }
             "file_change" => {
+                self.counters.tool_id.clone_from(&item_id);
                 let changes = item
                     .get("changes")
                     .and_then(Value::as_array)
@@ -2127,6 +2140,48 @@ mod tests {
     fn paths_resolve_like_node() {
         assert_eq!(resolve_path(Path::new("/w/a"), "../b//c/./d"), "/w/b/c/d");
         assert_eq!(resolve_path(Path::new("/w"), "/abs/x"), "/abs/x");
+    }
+
+    /// A refused or failed edit is no changed file.
+    #[test]
+    fn a_failed_edit_is_not_a_changed_file() {
+        for (failed, files) in [(false, 1), (true, 0)] {
+            let mut claude = CliOutputParser::new("/w");
+            let call = |id: &str, name: &str, input: Value| json!({"type": "tool_use", "id": id, "name": name, "input": input});
+            claude.parse(
+                &json!({"type": "assistant", "message": {"id": "m", "content": [
+                    call("e", "Edit", json!({"file_path": "a", "old_string": "x", "new_string": "y"})),
+                    call("r", "Read", json!({"file_path": "b"})),
+                ]}}),
+                "Claude Code",
+            );
+            for (id, is_error) in [("r", true), ("e", failed)] {
+                claude.parse(
+                    &json!({"type": "user", "message": {"content": [
+                        {"type": "tool_result", "tool_use_id": id, "is_error": is_error, "content": "x"}]}}),
+                    "Claude Code",
+                );
+            }
+            assert_eq!(
+                claude.side_effect_counters().unwrap()["filesChanged"],
+                files
+            );
+
+            let mut codex = CliOutputParser::new("/w");
+            let item = |kind: &str, item: Value| json!({"type": kind, "item": item});
+            let status = if failed { "failed" } else { "completed" };
+            let patch = json!({"id": "p", "type": "file_change", "status": status,
+                "changes": [{"path": "a.txt", "kind": "update"}]});
+            let command = json!({"id": "c", "type": "command_execution", "command": "ls"});
+            for event in [
+                item("item.started", patch.clone()),
+                item("item.started", command),
+                item("item.completed", patch),
+            ] {
+                codex.parse(&event, "Codex CLI");
+            }
+            assert_eq!(codex.side_effect_counters().unwrap()["filesChanged"], files);
+        }
     }
 
     #[test]

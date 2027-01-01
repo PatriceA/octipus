@@ -2101,7 +2101,12 @@ impl ChildRun<'_> {
         unfinished.disarm();
         AttemptOutcome {
             result,
-            counters: Some(counters.snapshot()),
+            counters: match handle.effects() {
+                Some(effects) => Some(counters.snapshot().merge(&effects)),
+                // The CLI's own tools were not seen: that is no evidence.
+                None if row.provider == "cli" => None,
+                None => Some(counters.snapshot()),
+            },
         }
     }
 }

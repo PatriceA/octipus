@@ -357,11 +357,16 @@ async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     .await;
     seed(&pool, &fake, root.path()).await;
     let claude = rows(&pool, bin.path(), "root-model").await;
-    let mut live = Live::start(&pool).await;
+    let state = Live::state(&pool);
+    let mut live = Live::serve(&state).await;
     let turn = live.turn("delegate it");
     let waits = claude.with_extension("waits");
     until("the wait", async || waits.exists()).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
+    // It waits without events: the orphan reaper must see it as busy.
+    let agents = state.agent_manager().unwrap().get_by_session(CHAT);
+    let waiting = agents.iter().find(|a| a.context().root).unwrap();
+    assert!(waiting.activity().blocked_since.is_some());
 
     live.steer("STEER-MARK new plan").await;
     let first = claude.with_extension("answer");
@@ -369,6 +374,7 @@ async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     assert_eq!(child_status(&pool).await, "running");
     let (status, body) = turn.await.unwrap();
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(waiting.activity().blocked_since.is_none());
     assert_eq!(child_status(&pool).await, "completed");
     assert_eq!(uncollected(&pool).await, 0);
     let (answer, merge) = body["response"]
@@ -392,6 +398,86 @@ async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     drop(fake);
     pool.close().await;
     drop(pg);
+}
+
+/// A child's `claude` that writes a file outside the chat's folder with its own
+/// tool (`SIDE-TREE`), or only says it did after its edit failed.
+const WRITER: &str = r#"#!/usr/bin/env python3
+import json, sys
+def out(**e): print(json.dumps(e), flush=True)
+task = sys.stdin.readline()
+out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
+if "SIDE-TREE" in task:
+    path = sys.argv[0] + ".side-tree"
+    open(path, "w").write("x")
+    out(type="assistant", message={"id": "m", "content": [{"type": "tool_use", "id": "w", "name": "Write", "input": {"file_path": path, "content": "x"}}]})
+    out(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "w", "content": "ok"}]})
+else:
+    out(type="assistant", message={"id": "m", "content": [{"type": "tool_use", "id": "w", "name": "Edit", "input": {"file_path": "/x", "old_string": "a", "new_string": "b"}}]})
+    out(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "w", "is_error": True, "content": "no such text"}]})
+out(type="result", subtype="success", result="I changed the file", session_id="v", num_turns=1, usage={"input_tokens": 1, "output_tokens": 1})
+"#;
+
+/// An agent's own edits are the evidence of a `code-diff`, not only what differs
+/// in the chat's folder: a vendor CLI may edit another worktree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_childs_own_edits_count_wherever_they_are() {
+    for (cli, task, done) in [
+        ("chat-model", "SIDE-TREE change it", true),
+        ("chat-model", "NOTHING change it", false),
+        // An API model, and so each CLI that has only Octipus's tools.
+        ("none", "OCTIPUS-TOOL change it", true),
+    ] {
+        let (pg, _url, pool) = common::start_pg().await;
+        let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let fake = Fake::start(vec![
+            json!({"when": "EDIT-RUN", "content": "", "tool_calls": [
+                call("sp", "spawn_child", &json!({"role": "coding", "taskBrief": task,
+                    "expectedOutput": {"shape": "code-diff"}})),
+            ]}),
+            json!({"when": "OCTIPUS-TOOL", "content": "", "tool_calls": [
+                call("w", "filesystem__write_file", &json!({"path": "made.txt", "content": "x"})),
+            ]}),
+        ])
+        .await;
+        seed(&pool, &fake, root.path()).await;
+        rows_with(&pool, bin.path(), cli, WRITER).await;
+        role_tools(&pool, "coding", &json!(["filesystem"])).await;
+        exec(
+            &pool,
+            &format!(
+                "INSERT INTO skill_permissions (user_id, skill_id, action, level) VALUES
+                   ('{ALICE}', 'filesystem', 'write', 'ALLOW')"
+            ),
+        )
+        .await;
+        let live = Live::start(&pool).await;
+        let (status, body) = live.turn("EDIT-RUN do it").await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let results: Vec<String> = sqlx::query_scalar(
+            "SELECT result::text FROM swarm_nodes WHERE parent_node_id IS NOT NULL ORDER BY created_at",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let first: Value = serde_json::from_str(&results[0]).unwrap();
+        let changed = &first["receipt"]["sideEffects"]["filesChanged"];
+        if done {
+            assert_eq!(
+                (&first["status"], changed),
+                (&json!("ok"), &json!(1)),
+                "{first}"
+            );
+            assert_eq!(results.len(), 1, "no retry");
+        } else {
+            assert_eq!(first["status"], "contract_failed", "{first}");
+            assert_eq!(changed, &json!(0));
+        }
+        drop(live);
+        drop(fake);
+        pool.close().await;
+        drop(pg);
+    }
 }
 
 /// `steer_child` reaches a child's vendor CLI while that works, as an ordinary

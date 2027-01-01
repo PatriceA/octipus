@@ -2503,6 +2503,7 @@ impl Tools {
                         dispatch(&self.db, &self.rules, group, name, &args, &caller, &ctx).await;
                     if let (Ok(value), Some(handle)) = (&result, agent) {
                         for change in file_changes(name, value) {
+                            handle.file_changed();
                             handle
                                 .emit(octipus_agent::agent_manager::AgentEventKind::Action, change);
                         }

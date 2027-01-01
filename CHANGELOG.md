@@ -181,6 +181,13 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Finished work of sub-agents is recognized.** The files a sub-agent changes now count as
+  its result also outside the chat's folder, whether a CLI changed them with its own
+  tools or a model with Octipus's. Such work was marked as failed and done a second time
+  before.
+- **Long chats on a CLI model are no longer stopped as inactive.** Octipus stopped a chat
+  that had been running for a while (30 minutes at the earliest) although its CLI was
+  still at work.
 - **Selected skills.** A skill set to Always or This session, and the skills a
   pipeline step requires, are loaded in full again into the agents of a
   conversation: the chat, its children, workers, routines and pipeline steps.

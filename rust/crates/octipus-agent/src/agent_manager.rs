@@ -25,7 +25,7 @@ use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::persistence::AgentPersistence;
-use crate::swarm::{Activity, DetachedChildren, Workers};
+use crate::swarm::{Activity, DetachedChildren, SideEffectCounters, Workers};
 use crate::trajectories::TurnLog;
 
 /// Events kept per agent for polling.
@@ -244,8 +244,23 @@ pub struct AgentHandle {
     /// Last event (`getActivity().lastActivity`) and the start of the current
     /// wait on a human, a tool or a model call (`blockedSince`).
     activity: Mutex<(Instant, Option<Instant>)>,
+    /// Start of the vendor CLI run this agent is in.
+    cli_run: Mutex<Option<Instant>>,
+    /// What its vendor CLI runs did with the CLI's own tools, and the files
+    /// it changed with Octipus's.
+    effects: Mutex<Option<SideEffectCounters>>,
     cancel: CancellationToken,
     manager: Weak<Inner>,
+}
+
+/// See [`AgentHandle::cli_run`].
+pub struct CliRunGuard(Arc<AgentHandle>);
+
+impl Drop for CliRunGuard {
+    fn drop(&mut self) {
+        *lock(&self.0.cli_run) = None;
+        lock(&self.0.activity).0 = Instant::now();
+    }
 }
 
 impl std::fmt::Debug for AgentHandle {
@@ -340,13 +355,42 @@ impl AgentHandle {
         };
     }
 
+    /// The agent is in a vendor CLI run until the guard drops. The CLI works
+    /// (or waits for a child) without events for as long as it likes: its own
+    /// time limit ends it, not the orphan reaper.
+    #[must_use]
+    pub fn cli_run(self: &Arc<Self>) -> CliRunGuard {
+        *lock(&self.cli_run) = Some(Instant::now());
+        CliRunGuard(Arc::clone(self))
+    }
+
+    /// One of Octipus's tools changed a file for this agent.
+    pub fn file_changed(&self) {
+        self.add_effects(&SideEffectCounters {
+            files_changed: 1,
+            ..SideEffectCounters::default()
+        });
+    }
+
+    /// Add what a vendor CLI run did with the CLI's own tools.
+    pub fn add_effects(&self, run: &SideEffectCounters) {
+        let mut all = lock(&self.effects);
+        *all = Some(all.take().unwrap_or_default().merge(run));
+    }
+
+    /// `None`: nothing was added.
+    #[must_use]
+    pub fn effects(&self) -> Option<SideEffectCounters> {
+        lock(&self.effects).clone()
+    }
+
     /// `getActivity()`, for the orphan reaper.
     #[must_use]
     pub fn activity(&self) -> Activity {
         let a = lock(&self.activity);
         Activity {
             last_activity: a.0,
-            blocked_since: a.1,
+            blocked_since: a.1.or(*lock(&self.cli_run)),
         }
     }
 
@@ -769,6 +813,8 @@ impl AgentManager {
             total_tokens: AtomicU64::new(0),
             billable_tokens: AtomicU64::new(0),
             activity: Mutex::new((Instant::now(), None)),
+            cli_run: Mutex::default(),
+            effects: Mutex::default(),
             cancel: CancellationToken::new(),
             manager: Arc::downgrade(&self.0),
         });

@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use octipus_agent::ToolExecutor;
-use octipus_agent::agent_manager::{AgentContext, AgentEvent, AgentEventKind, AgentStatus};
+use octipus_agent::agent_manager::{
+    AgentContext, AgentEvent, AgentEventKind, AgentHandle, AgentStatus,
+};
 use octipus_agent::permissions::{PermissionManager, WaitWatch};
 use octipus_agent::root_turn::{
     TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
@@ -843,7 +845,19 @@ async fn agent_run(
             }
         })
     });
+    let handle = state
+        .agents
+        .get()
+        .and_then(|a| a.service.runner.manager.get(&agent_id));
+    let busy = handle.as_ref().map(AgentHandle::cli_run);
     let text = run.run(last).await;
+    drop(busy);
+    if let (Some(handle), Some(effects)) = (&handle, run.side_effect_counters()) {
+        match serde_json::from_value(effects) {
+            Ok(effects) => handle.add_effects(&effects),
+            Err(err) => tracing::warn!(%err, agent_id, "CLI side-effect counters not read"),
+        }
+    }
     if let Some(w) = live.watcher.take() {
         w.abort();
         // Guidance in its hands is back in the queue before the loop looks.
