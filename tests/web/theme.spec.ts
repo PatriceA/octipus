@@ -33,22 +33,33 @@ test('device theme tracks system changes and top-bar switch overrides it', async
   await expect(page.locator('html')).toHaveClass(/dark/);
 });
 
-for (const [name, id] of [['Full Pink', 'pink'], ['Pixel City', 'pixel'], ['Fire', 'fire'], ['Jade Forest', 'jade']]) {
+for (const [name, id] of [['Full Pink', 'pink'], ['Pixel City', 'pixel'], ['Fire', 'fire'], ['Jade Forest', 'jade'], ['Basic', 'basic']]) {
   test(`${name} themes the desktop and sign-in independently of brightness`, async ({ authenticatedPage: page }) => {
     await page.goto('/settings?tab=appearance');
     await expect(page.getByRole('radio', { name: 'Ocean' })).toBeChecked();
     await page.getByText(name, { exact: true }).click();
     await expect(page.getByRole('radio', { name })).toBeChecked();
-    const wallpaper = new RegExp(`/themes/${id}\\.webp`);
+    const wallpaper = id === 'basic' ? 'none' : new RegExp(`/themes/${id}\\.webp`);
     await expect(page.locator('.workspace-shell')).toHaveCSS('background-image', wallpaper);
     for (const mode of ['dark', 'light']) {
       await page.getByLabel('Display mode').selectOption(mode);
       await expect(page.locator('html')).toHaveAttribute('data-design', id);
+      if (id === 'basic') {
+        await expect(page.locator('.basic-preview')).toHaveCSS('background-color',
+          mode === 'dark' ? 'rgb(16, 16, 16)' : 'rgb(250, 250, 250)');
+        await expect(page.locator('.workspace-shell')).toHaveCSS('background-color',
+          mode === 'dark' ? 'rgb(16, 16, 16)' : 'rgb(255, 255, 255)');
+      }
       const result = await new AxeBuilder({ page }).include('main').withRules(['color-contrast']).analyze();
       expect(result.violations.map(v => v.nodes.map(n => [n.target, n.failureSummary]))).toEqual([]);
     }
     await page.goto('/');
-    await page.getByRole('button', { name: 'Show wallpaper' }).click();
+    if (id === 'basic') {
+      await expect(page.locator('.workspace-home h1')).toBeVisible();
+      const home = await new AxeBuilder({ page }).include('.workspace-home').withRules(['color-contrast']).analyze();
+      expect(home.violations.map(v => v.nodes.map(n => [n.target, n.failureSummary]))).toEqual([]);
+    }
+    await page.getByRole('button', { name: id === 'basic' ? 'Hide workspace' : 'Show wallpaper' }).click();
     await expect(page.locator('.workspace-shell')).toHaveCSS('background-image', wallpaper);
     await page.goto('/login');
     await expect(page.getByPlaceholder('alice')).toBeVisible();
@@ -66,6 +77,7 @@ test('phone picker supports keyboard selection, other tabs and invalid preferenc
   await expect(page.locator('.workspace-dock').first()).toHaveCSS('border-radius', '0px');
   await expect.poll(() => page.getByLabel('Search workspace content').evaluate(el => getComputedStyle(el, '::placeholder').color)).toBe('rgba(0, 0, 0, 0)');
   const gallery = page.locator('.design-gallery');
+  await expect(gallery.getByRole('radio')).toHaveCount(6);
   await expect(gallery.locator('img')).toHaveCount(5);
   await expect.poll(() => gallery.locator('img').evaluateAll(images =>
     images.every(img => img.naturalWidth > 0 && img.getBoundingClientRect().right <= innerWidth))).toBe(true);

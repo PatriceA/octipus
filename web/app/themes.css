@@ -83,6 +83,31 @@
   --display-face: Georgia, serif;
 }
 
+.basic-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.65;
+  font: 600 1.5rem var(--font-mono);
+  background: #fafafa;
+  color: #101010;
+}
+.dark .basic-preview {
+  background: #101010;
+  color: #fafafa;
+}
+:root[data-design=basic] {
+  --wallpaper: none;
+  --paper: #fff;
+  --night: #101010;
+  --ink: #171717;
+  --glow: #f5f5f5;
+  --detail: #a8bfd0;
+  --companion: #425f75;
+  --desk-radius: .375rem;
+  --control-radius: .3125rem;
+  --display-face: var(--font-mono);
+}
+
 /* Keep task status, errors and warnings on their established semantic colors. */
 :root[data-design]:not([data-design=ocean]) {
   --color-background: var(--paper);
@@ -137,7 +162,7 @@
   --shade: color-mix(in srgb, var(--night) 88%, transparent);
 
   & .workspace-shell, & .entry-wallpaper, &.dark .guide-wallpaper {
-    background: var(--night) var(--wallpaper) 65% center / cover no-repeat;
+    background: var(--desktop-base, var(--night)) var(--wallpaper) 65% center / cover no-repeat;
   }
   & :is(.workspace-dock, .workspace-account, .entry-wallpaper > div, .workspace-home-content) {
     border-radius: var(--desk-radius);
@@ -212,4 +237,31 @@
 }
 :root[data-design=jade] .workspace-home-content {
   border-block: 3px double var(--detail);
+}
+
+/* The illustrated presets always use light controls over dark artwork.
+   Basic follows display mode across the entire desktop. */
+:root[data-design=basic] {
+  --desktop-base: var(--color-background);
+  & .workspace-shell {
+    --desk-glass: var(--color-background);
+    --home-detail: var(--color-secondary);
+    --shade: var(--color-surface);
+    --night: var(--color-background);
+    --paper: var(--color-on-surface);
+    --glow: var(--color-primary);
+    --detail: var(--color-secondary);
+  }
+  & .workspace-shell .workspace-home-content {
+    background: transparent;
+    border: 0;
+    backdrop-filter: none;
+  }
+  & .workspace-search input, & .workspace-home-links > :hover { color: var(--color-on-surface); }
+  & .workspace-home .workspace-home-action.primary:hover { background: var(--color-secondary); }
+  & :is(.workspace-dock, .desktop-pane, .entry-wallpaper > div) { box-shadow: none; }
+  & .workspace-shell .workspace-home h1 { font-size: clamp(1.5rem, 3cqi, 2.25rem); }
+  & :is(.workspace-date, .workspace-home-action, .workspace-home-toggle, .desktop-pane-bar, .font-label) {
+    font-family: var(--font-mono);
+  }
 }

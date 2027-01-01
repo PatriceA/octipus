@@ -6,6 +6,7 @@
     pink: ['#fff3f9', '#271020'],
     pixel: ['#f5f2ff', '#17152e'],
     fire: ['#fff5ee', '#241511'],
+    basic: ['#ffffff', '#101010'],
     jade: ['#f3f8f1', '#10241e'],
   };
   function apply() {

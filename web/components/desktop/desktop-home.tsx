@@ -69,7 +69,7 @@ export function DesktopHome() {
 
   return <section className="workspace-home" aria-label="Desktop">
     <button className="workspace-home-toggle" type="button" onClick={() => setEmpty(value => !value)}>
-      {empty ? 'Show workspace' : design === 'ocean' ? 'Show empty ocean' : 'Show wallpaper'}
+      {empty ? 'Show workspace' : design === 'ocean' ? 'Show empty ocean' : design === 'basic' ? 'Hide workspace' : 'Show wallpaper'}
     </button>
     {!empty && <div className="workspace-home-content">
       <p className="workspace-date">

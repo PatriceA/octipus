@@ -23,7 +23,7 @@ export function AppearanceTab() {
                 try { setDesign(id); setError(''); }
                 catch { setError('Could not save your theme. Check whether browser storage is enabled.'); }
               }} />
-            <img src={image} alt="" />
+            {image ? <img src={image} alt="" /> : <div className="basic-preview" aria-hidden>&gt;_</div>}
             {design === id && <Check size={22} aria-hidden />}
             <span>{name}</span>
           </label>
