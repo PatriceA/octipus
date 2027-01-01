@@ -238,7 +238,22 @@ fn upgrade_keeps_the_data_of_the_last_node_version() {
     cmd.arg("seed");
     run(cmd);
     let seeded = tables(&pg);
-    assert_kept("seed", &migrated, &seeded, &["public.skills"]);
+    // Only the uncustomized, built-in general role gains two tools.
+    // Require both additions and preserve every existing tool and column.
+    let mut expected = migrated.clone();
+    let general = expected
+        .get_mut("public.roles")
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["role"] == "general")
+        .unwrap();
+    assert_eq!(general["is_system"], true);
+    assert_eq!(general["customized"], false);
+    general["tool_ids"]
+        .as_array_mut()
+        .unwrap()
+        .extend([json!("browser"), json!("visual")]);
+    assert_kept("seed", &expected, &seeded, &["public.skills"]);
     // `seed` updates the text of the shipped skills. Which skills there are, and
     // every other column, stays.
     let shipped = |t: &Tables| {

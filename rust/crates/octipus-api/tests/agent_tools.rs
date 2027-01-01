@@ -379,7 +379,7 @@ fn state_with_env(pool: &PgPool, env: HashMap<String, String>) -> Arc<AppState> 
     Arc::new(
         AppState::new(None, None)
             .unwrap()
-            .with_dark_groups(vec!["agents".into(), "chat".into()])
+            .with_dark_groups(vec!["agents".into(), "chat".into(), "tools".into()])
             .with_native(Native::new(pool.clone(), env)),
     )
 }
@@ -406,7 +406,11 @@ async fn request_in(
     path: &str,
     body: Value,
 ) -> (StatusCode, Value) {
-    let body = body.to_string();
+    let body = if method == "GET" {
+        String::new()
+    } else {
+        body.to_string()
+    };
     let mut req = Request::builder()
         .method(method)
         .uri(path)
