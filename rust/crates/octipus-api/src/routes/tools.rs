@@ -223,6 +223,11 @@ pub(crate) async fn execute(
     .await
 }
 
+/// Raw scripts in a standalone browser page require an administrator.
+pub(crate) fn browser_script_admin_only(id: &str, name: &str) -> bool {
+    id == "browser" && matches!(name, "evaluate" | "browser__evaluate")
+}
+
 async fn execute_group(
     state: &Arc<AppState>,
     principal: &Principal,
@@ -242,6 +247,7 @@ async fn execute_group(
         .ok_or_else(|| Failure::internal("native route without a database"))?;
     if !user.is_admin
         && (id.starts_with("mcp")
+            || browser_script_admin_only(id, name)
             || !super::roles::general_tool_ids(&native.db)
                 .await?
                 .iter()

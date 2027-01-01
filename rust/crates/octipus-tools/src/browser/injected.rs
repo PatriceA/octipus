@@ -262,6 +262,39 @@ async fn release(page: &Page, id: RemoteObjectId) {
     let _ = page.execute(ReleaseObjectParams::new(id)).await;
 }
 
+/// A bounded accessibility observation in the same isolated world as
+/// selector actions. References bind to the actual DOM node in this document.
+pub(super) async fn observe(page: &Page) -> Result<Value, ToolError> {
+    let p = Progress::new("page.observe", super::DEFAULT_TIMEOUT_MS);
+    let prefix = format!("oct-{}-", uuid::Uuid::new_v4().simple());
+    let out = async {
+        for wait in backoff(p.timeout_ms) {
+            p.sleep(wait).await?;
+            let result = p
+                .race(async {
+                    let inj = injected(page, &p.group).await?;
+                    with_injected(
+                        page,
+                        &inj,
+                        include_str!("observation.js"),
+                        vec![val(json!(prefix))],
+                    )
+                    .await
+                })
+                .await?;
+            match result {
+                Ok(value) => return Ok(value),
+                Err(Fail::Gone) => {}
+                Err(Fail::Threw(err)) => return Err(p.threw(&err)),
+            }
+        }
+        Err(p.timed_out())
+    }
+    .await;
+    p.release(page).await;
+    out
+}
+
 /// The server's `parseSelector`: a malformed selector or an unknown engine
 /// fails at once, with the parser's message (no `Error:` prefix).
 async fn parse(page: &Page, sel: &str, p: &Progress<'_>) -> Result<(), ToolError> {
@@ -419,6 +452,9 @@ async fn with_element<T>(
             p.sleep(wait).await?;
             let (inj, el) = match p.race(first_match(page, sel, &p.group)).await? {
                 Ok(Some(found)) => found,
+                Ok(None) if sel.starts_with("aria-ref=oct-") => {
+                    return Err(p.threw("The element reference expired. Observe the page again."));
+                }
                 Ok(None) | Err(Fail::Gone) => continue,
                 Err(Fail::Threw(e)) => return Err(p.threw(&e)),
             };

@@ -19,6 +19,8 @@ calamine = { version = "0.39", default-features = false, features = ["chrono"] }
 cfb = "0.16"
 # The `browser` group drives Chromium over the DevTools protocol (Node uses
 # Playwright). No fetcher: the binary is the install's (Playwright's cache).
+html5ever = "0.40"
+markup5ever_rcdom = "=0.40.1"
 chromiumoxide = { version = "0.9.1", default-features = false }
 futures-util.workspace = true
 # The browser's egress proxy (src/security/egress-proxy.ts, `anyHost`).

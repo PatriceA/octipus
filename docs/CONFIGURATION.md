@@ -110,7 +110,12 @@ FEDERATION_AGENT_POSTS_PER_HOUR=20    # Agent-labelled posts from other installs
 FEDERATION_REMOTE_POSTS_PER_HOUR=120  # All posts from one other install per room per hour
 
 WORKSPACE_PATH=./workspace
-SEARXNG_URL=http://localhost:8888         # SearXNG meta-search (optional)
+# Web search works with these unset. See docs/INTERNET.md.
+SEARXNG_URL=                         # Optional JSON search service
+SEARXNG_ENGINES=                     # Comma-separated full engine names
+OCTIPUS_BRAVE_SEARCH_KEY=            # Optional Brave Search API key
+OCTIPUS_SEARCH_FALLBACK=on           # off restricts queries to the primary
+OCTIPUS_CHROMIUM_PATH=               # Optional absolute browser path
 
 # ─── Integrations (optional) ─────────────────────────────────
 N8N_URL=http://localhost:5678

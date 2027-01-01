@@ -160,6 +160,65 @@ impl Drop for ToolSet {
     }
 }
 
+pub(crate) fn standalone_web_group(group: &str) -> bool {
+    matches!(group, "browser" | "visual")
+}
+
+/// The model-facing standalone web handlers authorized for this role. Actual
+/// calls still go through the native group's action and egress checks.
+pub(crate) async fn standalone_web_tools(
+    db: &sqlx::PgPool,
+    role: &str,
+    caps: &[&str],
+) -> HashSet<String> {
+    if crate::policy::current().browser_off {
+        return HashSet::new();
+    }
+    let ids = if role == "general" {
+        crate::routes::roles::general_tool_ids(db)
+            .await
+            .inspect_err(|err| tracing::warn!(?err, role, "Web tool role unavailable"))
+            .unwrap_or_default()
+    } else {
+        match sqlx::query_scalar::<_, String>("SELECT tool_ids::text FROM roles WHERE role = $1")
+            .bind(role)
+            .fetch_optional(db)
+            .await
+        {
+            Ok(Some(ids)) => serde_json::from_str(&ids)
+                .inspect_err(|err| tracing::warn!(%err, role, "Web tool role is invalid"))
+                .unwrap_or_default(),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(%err, role, "Web tool role unavailable");
+                Vec::new()
+            }
+        }
+    };
+    standalone_web_names(&ids, caps)
+}
+
+fn standalone_web_names(ids: &[String], caps: &[&str]) -> HashSet<String> {
+    registered_root_tools(false, &[])
+        .into_iter()
+        .filter(|t| {
+            t.tool_id
+                .as_ref()
+                .is_some_and(|id| standalone_web_group(id) && ids.contains(id))
+        })
+        .filter(|t| t.requires.iter().all(|r| caps.contains(&r.as_str())))
+        .map(|t| t.name)
+        .collect()
+}
+
+pub(crate) fn scoped_to_child(id: &str, name: &str) -> bool {
+    TOOL_SETS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(id)
+        .is_none_or(|names| names.iter().any(|allowed| allowed == name))
+}
+
 async fn offered(caller: &Caller) -> Vec<CatalogTool> {
     let Some(state) = caller.state.upgrade() else {
         return Vec::new();
@@ -168,14 +227,20 @@ async fn offered(caller: &Caller) -> Vec<CatalogTool> {
     let caps = crate::agent_host::capabilities(&state, &caller.db).await;
     let caps: Vec<&str> = caps.iter().map(String::as_str).collect();
     let modules: Vec<&str> = settings.modules_on.iter().map(String::as_str).collect();
-    // A child sees its role's tools; a root, the whole catalog.
-    let own: Option<Vec<String>> = match &caller.parent {
-        crate::turn_tools::AgentRef::Fixed(id) => TOOL_SETS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .cloned(),
-        crate::turn_tools::AgentRef::RootOf(_) => None,
+    let (own, standalone) = match &caller.parent {
+        crate::turn_tools::AgentRef::Fixed(id) => {
+            let names = TOOL_SETS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(id)
+                .cloned()
+                .unwrap_or_default();
+            (Some(names), None)
+        }
+        crate::turn_tools::AgentRef::RootOf(_) => (
+            None,
+            Some(standalone_web_tools(&caller.db, "general", &caps).await),
+        ),
     };
     let mut seen = HashSet::new();
     registered_root_tools(false, &modules)
@@ -184,6 +249,15 @@ async fn offered(caller: &Caller) -> Vec<CatalogTool> {
         .chain(worker_global_tools(&caps))
         .chain(catalog_tool("codemode"))
         .filter(|t| own.as_ref().is_none_or(|n| n.contains(&t.name)))
+        .filter(|t| {
+            t.tool_id.as_deref().is_none_or(|id| {
+                !standalone_web_group(id)
+                    || (!crate::policy::current().browser_off
+                        && standalone
+                            .as_ref()
+                            .is_none_or(|tools| tools.contains(&t.name)))
+            })
+        })
         .filter(|t| seen.insert(t.name.clone()))
         .collect()
 }
@@ -1275,6 +1349,24 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_web_names_require_the_role_and_vision_capability() {
+        let browser = "browser".to_owned();
+        let visual = "visual".to_owned();
+        let browser_only = standalone_web_names(&[browser], &["see"]);
+        assert!(browser_only.contains("browser__open"));
+        assert!(browser_only.contains("browser__observe"));
+        assert!(browser_only.contains("browser__list_tabs"));
+        assert!(browser_only.contains("browser__fill_login"));
+        assert!(!browser_only.contains("browser__evaluate"));
+        assert!(!browser_only.contains("visual__analyze_page"));
+        assert!(standalone_web_names(std::slice::from_ref(&visual), &[]).is_empty());
+        let visual_only = standalone_web_names(&[visual], &["see"]);
+        assert!(visual_only.contains("visual__analyze_page"));
+        assert!(visual_only.contains("visual__compare_pages"));
+        assert!(!visual_only.contains("browser__open"));
+    }
 
     #[test]
     fn test_container_argv_is_bounded_like_nodes() {

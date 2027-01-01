@@ -6,7 +6,7 @@ Chrome extension that gives AI agents access to the user's real browser — with
 
 ## Why
 
-Playwright runs in an isolated browser with no cookies or login state. Many sites detect and block automated browsers. The browser extension bridges to the user's real Chromium instance, so agents can:
+The [server browser](INTERNET.md) starts in an isolated Chromium context without your personal cookies. Many sites detect and block automated browsers. The browser extension bridges to the user's real Chromium instance, so agents can:
 
 - Navigate and interact with authenticated pages
 - Use existing OAuth sessions (GitHub, Google, etc.)

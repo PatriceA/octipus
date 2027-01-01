@@ -5,7 +5,7 @@
 //! Capture is the `browser` group's Chromium ([`Browser`]): a page in a
 //! context of its own at Node's 1920×1080 viewport, routed through its own
 //! egress proxy under the operator's policy. Without a Chromium (Node: the
-//! Playwright browsers are not installed) the connected browser extension
+//! Chromium is unavailable) the connected browser extension
 //! captures instead, through the `browser-ext` tools' checks ([`PageCapture`]), unless the policy requires
 //! enforcement: the extension's own traffic is not judged.
 //!
@@ -124,7 +124,7 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
         let browser_type = (
             "browserType",
             "string",
-            "chromium | firefox | webkit",
+            "Chromium only",
             false,
             Some(json!("chromium")),
         );
@@ -325,12 +325,12 @@ impl<B: BrowserHost, V: VisualHost> Visual<B, V> {
             .is_some_and(|j| j.require_enforcement())
         {
             return Err(ToolError::Failed(
-                "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install the Playwright browsers instead.".into(),
+                "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install Chrome or Chromium on the server.".into(),
             ));
         }
         if !self.extension.connected() {
             return Err(ToolError::Failed(
-                "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.".into(),
+                "Visual capture unavailable: Chrome or Chromium is missing on the server and the Browser Extension is not connected.".into(),
             ));
         }
         let mut shots = Vec::new();

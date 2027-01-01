@@ -24,6 +24,11 @@ services:
       - MASTER_KEY=${MASTER_KEY}
       - JWT_SECRET=${JWT_SECRET}
       - SESSION_SECRET=${SESSION_SECRET}
+      # Optional remote metasearch. Built-in HTTP search needs no sidecar.
+      - SEARXNG_URL=${SEARXNG_URL:-}
+      - SEARXNG_ENGINES=${SEARXNG_ENGINES:-}
+      - OCTIPUS_BRAVE_SEARCH_KEY=${OCTIPUS_BRAVE_SEARCH_KEY:-}
+      - OCTIPUS_SEARCH_FALLBACK=${OCTIPUS_SEARCH_FALLBACK:-on}
       # Model providers (optional)
       - LITELLM_PROXY_URL=${LITELLM_PROXY_URL:-}
       - OLLAMA_URL=${OLLAMA_URL:-}

@@ -13,7 +13,9 @@
 //! plugin runtime is Rust's (P3–P8).
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -62,8 +64,6 @@ struct Module {
 
 #[derive(Deserialize)]
 struct Snapshot {
-    /// Chromium's path under Playwright's browsers directory.
-    chromium: String,
     modules: Vec<Module>,
     manifests: Vec<Registered>,
 }
@@ -72,7 +72,6 @@ static SNAPSHOT: LazyLock<Snapshot> = LazyLock::new(|| {
     serde_json::from_str(include_str!("tool_registry.json")).unwrap_or_else(|err| {
         tracing::error!(%err, "tool_registry.json does not parse; the registry is empty");
         Snapshot {
-            chromium: String::new(),
             modules: vec![],
             manifests: vec![],
         }
@@ -122,7 +121,8 @@ pub(crate) fn modules_on(listed: &[String]) -> HashSet<&'static str> {
 
 /// `isToolOn`: a core tool, or one whose module is on.
 pub(crate) fn is_tool_on(tool: &str, on: &HashSet<&str>) -> bool {
-    if matches!(tool, "browser" | "browser-ext") && crate::policy::current().browser_off {
+    if matches!(tool, "browser" | "browser-ext" | "visual") && crate::policy::current().browser_off
+    {
         return false;
     }
     SNAPSHOT
@@ -168,20 +168,127 @@ impl Availability {
     }
 }
 
-/// Where Playwright keeps its Chromium (`chromium.executablePath()`).
-pub(crate) fn chromium_path() -> PathBuf {
-    let base = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
+const CHROMIUM_OVERRIDE: &str = "OCTIPUS_CHROMIUM_PATH";
+
+pub(super) fn chromium_install_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Install Google Chrome or Chromium, or set OCTIPUS_CHROMIUM_PATH to an absolute browser executable path. Then probe again."
+    } else {
+        "Install your distribution’s Chromium package or Google Chrome, or set OCTIPUS_CHROMIUM_PATH to an absolute browser executable path. Then probe again."
+    }
+}
+
+fn executable(path: &FsPath) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+/// Find the newest complete Chromium revision rather than pinning a specific
+/// Playwright version. Headless shell packages cannot replace full Chromium.
+fn cached_chromium(cache: &FsPath) -> Option<PathBuf> {
+    const LAYOUTS: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+            "chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+        ]
+    } else {
+        &["chrome-linux64/chrome", "chrome-linux/chrome"]
+    };
+    std::fs::read_dir(cache)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let revision = name
+                .to_str()?
+                .strip_prefix("chromium-")?
+                .parse::<u64>()
+                .ok()?;
+            let path = LAYOUTS
+                .iter()
+                .map(|layout| entry.path().join(layout))
+                .find(|path| executable(path))?;
+            Some((revision, path))
+        })
+        .max_by_key(|(revision, _)| *revision)
+        .map(|(_, path)| path)
+}
+
+fn discover_chromium(
+    explicit: Option<&OsStr>,
+    path: &OsStr,
+    system: &[&str],
+    cache: Option<&FsPath>,
+) -> Result<PathBuf, String> {
+    if let Some(explicit) = explicit {
+        let path = FsPath::new(explicit);
+        return (path.is_absolute() && executable(path))
+            .then(|| path.to_path_buf())
+            .ok_or_else(|| {
+                format!(
+                    "{CHROMIUM_OVERRIDE} must point to an absolute executable file ({})",
+                    path.display()
+                )
+            });
+    }
+    const NAMES: &[&str] = &[
+        "chromium",
+        "chromium-browser",
+        "google-chrome-stable",
+        "google-chrome",
+    ];
+    NAMES
+        .iter()
+        .flat_map(|name| {
+            std::env::split_paths(path)
+                .filter(|dir| !dir.as_os_str().is_empty())
+                .map(move |dir| dir.join(name))
+        })
+        .chain(system.iter().map(PathBuf::from))
+        .find(|path| executable(path))
+        .or_else(|| cache.and_then(cached_chromium))
+        .and_then(|path| std::path::absolute(path).ok())
+        .ok_or_else(|| {
+            format!(
+                "Chromium or Google Chrome was not found. {}",
+                chromium_install_hint()
+            )
+        })
+}
+
+pub(crate) fn chromium_executable() -> Result<PathBuf, String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let explicit = std::env::var_os(CHROMIUM_OVERRIDE).filter(|p| !p.is_empty());
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let system = if cfg!(target_os = "macos") {
+        &[
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ][..]
+    } else {
+        &[
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/google-chrome-stable",
+            "/usr/bin/google-chrome",
+            "/snap/bin/chromium",
+        ][..]
+    };
+    let cache = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
         .filter(|p| !p.is_empty())
-        .map_or_else(
-            || {
-                std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                home.map(|home| home.join("Library/Caches/ms-playwright"))
+            } else {
+                std::env::var_os("XDG_CACHE_HOME")
+                    .filter(|p| !p.is_empty())
                     .map(PathBuf::from)
-                    .unwrap_or_default()
-                    .join(".cache/ms-playwright")
-            },
-            PathBuf::from,
-        );
-    base.join(&SNAPSHOT.chromium)
+                    .or_else(|| home.map(|home| home.join(".cache")))
+                    .map(|base| base.join("ms-playwright"))
+            }
+        });
+    discover_chromium(explicit.as_deref(), &path, system, cache.as_deref())
 }
 
 /// A program that must exit 0 within 5 s (`promisify(exec)(cmd, {timeout: 5000})`).
@@ -211,21 +318,40 @@ async fn system_secret_set(native: &Native, name: &str) -> bool {
     )
 }
 
+pub(super) fn websearch_provider() -> &'static str {
+    if octipus_tools::websearch::WebSearchConfig::from_env()
+        .searxng_url
+        .is_empty()
+    {
+        if octipus_tools::websearch::brave_enabled() {
+            "Configured Brave Search"
+        } else {
+            "Built-in Mwmbl"
+        }
+    } else {
+        "Configured SearXNG"
+    }
+}
+
 /// `registry.checkAvailability(id)` (uncached: each request probes).
 pub(crate) async fn availability(native: &Native, tool: &Registered) -> Availability {
+    if tool.id() == "websearch" {
+        return Availability {
+            reason: Some(format!(
+                "{}. Run capability checks to test a live query.",
+                websearch_provider()
+            )),
+            ..Availability::yes()
+        };
+    }
     if !tool.checks_availability {
         return Availability::yes();
     }
     match tool.id() {
-        "browser" => {
-            if chromium_path().is_file() {
-                Availability::yes()
-            } else {
-                Availability::no(
-                    "Playwright browsers not installed (run: npx playwright install chromium)",
-                )
-            }
-        }
+        "browser" => match chromium_executable() {
+            Ok(_) => Availability::yes(),
+            Err(reason) => Availability::no(&reason),
+        },
         "docker" => {
             if runs("docker", &["info"]).await {
                 Availability::yes()
@@ -267,12 +393,11 @@ pub(crate) async fn availability(native: &Native, tool: &Registered) -> Availabi
         }
         "visual" => match super::topics::see_none(&native.db).await {
             Some(reason) => Availability::no(&reason),
-            // ponytail: Playwright usable = its Chromium exists; Node launches
-            // it once to check (and the browser extension counts too).
-            None if chromium_path().is_file() => Availability::yes(),
-            None => Availability::no(
-                "No capture backend available. Install Playwright browsers (`npx playwright install`) or connect the Browser Extension.",
-            ),
+            None if chromium_executable().is_ok() => Availability::yes(),
+            None => Availability::no(&format!(
+                "No capture backend available. {} You can also connect the Browser Extension.",
+                chromium_install_hint()
+            )),
         },
         "voice" => {
             let provider = native
@@ -359,7 +484,7 @@ async fn status_of(native: &Native, tool: &Registered, envs: bool) -> (String, O
         Some(json!(
             "Availability depends on the selected environment. Test it in Settings → Environments & Access."
         ))
-    } else if status == "active" {
+    } else if status == "active" && tool.id() != "websearch" {
         None
     } else {
         avail.reason.map(Value::from)
@@ -489,7 +614,16 @@ pub(crate) async fn list_all(
             }
             // ponytail: Node skips a tool its availability cache marks down
             // (fresh within 60 s); this lists it, as Node does on a cold cache.
-            out.extend(t.handlers.iter().map(|h| handler_json(h, id)));
+            out.extend(
+                t.handlers
+                    .iter()
+                    .filter(|h| {
+                        h["name"]
+                            .as_str()
+                            .is_none_or(|name| !super::tools::browser_script_admin_only(id, name))
+                    })
+                    .map(|h| handler_json(h, id)),
+            );
         }
         out
     };
@@ -790,6 +924,56 @@ pub(crate) async fn get_one(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn make_chromium(path: &FsPath, mode: u32) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn chromium_override_wins_and_rejects_bad_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let executable = tmp.path().join("custom chrome");
+        let system = tmp.path().join("chromium");
+        make_chromium(&executable, 0o755);
+        make_chromium(&system, 0o755);
+        let path = tmp.path().as_os_str();
+        assert_eq!(
+            discover_chromium(Some(executable.as_os_str()), path, &[], None),
+            Ok(executable)
+        );
+        assert!(
+            discover_chromium(Some(OsStr::new("chromium")), path, &[], None)
+                .unwrap_err()
+                .contains(CHROMIUM_OVERRIDE)
+        );
+        assert_eq!(discover_chromium(None, path, &[], None), Ok(system));
+    }
+
+    #[test]
+    fn discovers_the_highest_executable_chromium_cache_revision() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path();
+        let layout = if cfg!(target_os = "macos") {
+            "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+        } else {
+            "chrome-linux64/chrome"
+        };
+        let latest = cache.join("chromium-101").join(layout);
+        for (dir, mode) in [
+            ("chromium-95", 0o755),
+            ("chromium-101", 0o755),
+            ("chromium-102", 0o644),
+            ("chromium_headless_shell-103", 0o755),
+        ] {
+            make_chromium(&cache.join(dir).join(layout), mode);
+        }
+        assert_eq!(
+            discover_chromium(None, OsStr::new(""), &[], Some(cache)),
+            Ok(latest)
+        );
+    }
 
     #[test]
     fn snapshot_parses_and_modules_gate_their_tools() {

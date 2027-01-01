@@ -862,7 +862,9 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
     let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
         call("g", "git__status", &json!({})),
         call("gh", "github__issue_list", &json!({"repo": "denied.example/o/r"})),
+        call("eval", "browser__evaluate", &json!({"pageId": "p", "script": "document.title"})),
         call("b", "browser__open", &json!({"url": "https://denied.example/"})),
+        call("describe", "describe_tool", &json!({"name": "browser__open"})),
         call("d", "data__csv_query", &json!({"path": "missing.csv", "query": "select 1"})),
         call("bad", "filesystem__read_file", &json!({})),
         call("ok", "tasks__list_tasks", &json!({})),
@@ -884,6 +886,27 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
     )
     .await;
     let app = router(state(&pool));
+    let (status, _) = request(
+        &app,
+        "POST",
+        "/api/tools/browser/tools/evaluate/execute",
+        json!({"args": {"pageId": "p", "script": "document.title"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, catalog) = request(&app, "GET", "/api/tools/all", json!(null)).await;
+    assert_eq!(status, StatusCode::OK, "{catalog}");
+    let handlers = catalog["tools"].as_array().unwrap();
+    assert!(
+        handlers
+            .iter()
+            .any(|entry| entry["name"] == "browser__open")
+    );
+    assert!(
+        !handlers
+            .iter()
+            .any(|entry| entry["name"] == "browser__evaluate")
+    );
     let (status, body) = chat(&app, "exercise tool lookup").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let chats = fake.chats.lock().unwrap().clone();
@@ -892,7 +915,7 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
     for (id, name) in [
         ("g", "git__status"),
         ("gh", "github__issue_list"),
-        ("b", "browser__open"),
+        ("eval", "browser__evaluate"),
         ("d", "data__csv_query"),
     ] {
         let text = &results[id];
@@ -901,6 +924,8 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
             "{text}"
         );
     }
+    assert!(results["b"].contains("denied.example"), "{}", results["b"]);
+    assert!(results["describe"].contains("Open a new browser page"));
     assert!(results["bad"].contains("path"), "{}", results["bad"]);
     assert!(results["ok"].contains("tasks"), "{}", results["ok"]);
     assert!(fake.images.lock().unwrap().is_empty());
@@ -914,7 +939,9 @@ async fn root_fallback_rejects_unregistered_tools_and_recovers_from_invalid_inpu
     .await
     .unwrap();
     // Unknown tools and missing required arguments never execute a handler.
-    assert_eq!(logged, ["tasks__list_tasks"]);
+    assert_eq!(logged.len(), 2);
+    assert!(logged.iter().any(|name| name == "browser__open"));
+    assert!(logged.iter().any(|name| name == "tasks__list_tasks"));
     drop(fake);
     pool.close().await;
     drop(pg);

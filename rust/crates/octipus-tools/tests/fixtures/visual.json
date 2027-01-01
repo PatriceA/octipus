@@ -21,7 +21,7 @@
           },
           "browserType": {
             "type": "string",
-            "description": "chromium | firefox | webkit",
+            "description": "Chromium only",
             "default": "chromium"
           }
         },
@@ -47,7 +47,7 @@
           },
           "browserType": {
             "type": "string",
-            "description": "chromium | firefox | webkit",
+            "description": "Chromium only",
             "default": "chromium"
           }
         },
@@ -897,7 +897,7 @@
   },
   {
     "action": "analyze",
-    "error": "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.",
+    "error": "Visual capture unavailable: Chrome or Chromium is missing on the server and the Browser Extension is not connected.",
     "calls": [],
     "ext": []
   },
@@ -1007,7 +1007,7 @@
   },
   {
     "action": "analyze",
-    "error": "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install the Playwright browsers instead.",
+    "error": "Visual capture through the Browser Extension cannot be judged by the egress policy, and security.egressPolicy.requireEnforcement is set. Install Chrome or Chromium on the server.",
     "calls": [],
     "ext": []
   },
@@ -1056,7 +1056,7 @@
   },
   {
     "action": "analyze",
-    "error": "Visual capture unavailable: Playwright browsers not installed (run `npx playwright install`) and the Browser Extension is not connected.",
+    "error": "Visual capture unavailable: Chrome or Chromium is missing on the server and the Browser Extension is not connected.",
     "calls": [],
     "ext": []
   },
