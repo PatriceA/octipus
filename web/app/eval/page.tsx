@@ -179,7 +179,7 @@ export default function EvalPage() {
               className={`px-4 py-2 rounded-lg flex items-center gap-2 cursor-pointer ${
                 runStatus.running
                   ? 'bg-warning text-on-warning'
-                  : 'bg-primary text-on-surface hover:bg-primary-dim'
+                  : 'bg-primary text-on-primary hover:bg-primary-dim'
               }`}
             >
               {runStatus.running ? (

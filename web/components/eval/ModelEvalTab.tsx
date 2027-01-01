@@ -402,7 +402,7 @@ export function ModelEvalTab() {
                 className={`px-4 py-2 rounded-lg flex items-center gap-2 text-sm cursor-pointer ${
                   running ? 'bg-warning text-on-warning' :
                   !selectedModel ? 'bg-surface-container text-on-surface-variant cursor-not-allowed' :
-                  'bg-primary text-on-surface hover:bg-primary-dim'
+                  'bg-primary text-on-primary hover:bg-primary-dim'
                 }`}
               >
                 {running ? (
