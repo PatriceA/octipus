@@ -286,3 +286,133 @@ async fn interactive_answers_come_with_a_branch_and_refusals_say_why() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(count().await, before);
 }
+
+#[tokio::test]
+async fn restart_a_protected_companion_without_a_local_model() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let fake = FakeProvider::start().await;
+    model_row(&pool, &fake, "general-model", "cloud", true).await;
+    model_row(&pool, &fake, "bound-model", "cloud", false).await;
+    super::chat_qa::setting(&pool, "modules.enabled", r#"["protection"]"#, "json").await;
+    let app = app(&pool, &["gateway", "agents", "chat", "sessions"]);
+    exec(&pool, &format!(r#"
+        INSERT INTO companion_settings (user_id,workspace_id,supervisor_session_id,enabled,model_name,autonomy)
+          VALUES ('{ALICE}','{WS_A}','{CHAT}',true,'bound-model','coordinate');
+        UPDATE sessions SET protection_level=4,pinned=true,flow_label='{{"private":"mail"}}',
+          title='protected-sentinel',context='{{"companionSupervisor":{{"modelName":"bound-model"}},"cliSessions":{{"x":"protected-sentinel"}}}}'
+          WHERE id='{CHAT}';
+        INSERT INTO messages(session_id,role,content) VALUES ('{CHAT}','user','protected-sentinel');
+    "#)).await;
+    let uri = format!("/api/sessions/{CHAT}/restart");
+    let say = |session: &str, message: &str| {
+        send(
+            &app,
+            "POST",
+            "/api/chat",
+            "alice",
+            json!({"message":message,"sessionId":session}),
+        )
+    };
+    let (_, refused) = say(CHAT, "protected-sentinel").await;
+    assert!(
+        fake.calls().is_empty() && refused.to_string().contains("local model"),
+        "{refused}"
+    );
+    let body = json!({"companion":true,"deletePrevious":false,"modelName":"general-model"});
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/sessions/{CHAT}/messages?page=true"),
+        Some("alice"),
+    )
+    .await;
+    assert_eq!(page["protectionLevel"], 4);
+    for who in ["admin", "bob"] {
+        assert_eq!(
+            send(&app, "POST", &uri, who, body.clone()).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    exec(&pool,&format!("INSERT INTO companion_wakes(settings_id,session_id,status,event_seqs,lease_token,lease_until)
+        SELECT id,'{CHAT}','running','[]',gen_random_uuid(),now() FROM companion_settings WHERE user_id='{ALICE}'")).await;
+    assert_eq!(
+        send(&app, "POST", &uri, "alice", body.clone()).await.0,
+        StatusCode::CONFLICT
+    );
+    exec(&pool, "UPDATE companion_wakes SET status='completed'").await;
+    let post = || send(&app, "POST", &uri, "alice", body.clone());
+    let (a, b) = tokio::join!(post(), post());
+    let (ok, stale) = if a.0 == StatusCode::OK {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(ok.0, StatusCode::OK, "{ok:?}");
+    assert_eq!(stale.0, StatusCode::CONFLICT);
+    let fresh = ok.1;
+    assert_eq!(
+        fresh["context"],
+        json!({"companionSupervisor":{"modelName":"bound-model"}})
+    );
+    assert_eq!(fresh["pinned"], true);
+    assert!(!fresh.to_string().contains("protected-sentinel"));
+    assert_eq!(stored(&pool, CHAT).await["protection_level"], 4);
+    let (_, previous) = say(CHAT, "do not dispatch").await;
+    assert!(
+        previous.to_string().contains("previous Companion") && fake.calls().is_empty(),
+        "{previous}"
+    );
+    let current: String = sqlx::query_scalar(
+        "SELECT supervisor_session_id::text FROM companion_settings WHERE user_id=$1::uuid",
+    )
+    .bind(ALICE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(fresh["id"], current);
+    let (status, response) = say(&current, "fresh-coordination").await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let prompt = asked(&fake, "fresh-coordination");
+    assert!(!prompt.contains("protected-sentinel"));
+    let calls = fake.calls();
+    assert!(calls.iter().any(|c| c["model"] == "bound-model"
+        && c.to_string().contains("companion__start_thread")
+        && c.to_string().contains("You are Companion")));
+}
+
+#[tokio::test]
+async fn restart_deletes_only_on_explicit_owner_choice() {
+    let (_pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    let app = app(&pool, &["sessions"]);
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET protection_level=4 WHERE id='{CHAT}'"),
+    )
+    .await;
+    let uri = format!("/api/sessions/{CHAT}/restart");
+    let wrong = json!({"companion":true,"deletePrevious":true});
+    assert_eq!(
+        send(&app, "POST", &uri, "alice", wrong).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(stored(&pool, CHAT).await["protection_level"], 4);
+    let (status, new) = send(
+        &app,
+        "POST",
+        &uri,
+        "alice",
+        json!({"companion":false,"deletePrevious":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{new}");
+    assert_eq!(new["context"], json!({}));
+    assert_ne!(new["id"], CHAT);
+    assert_eq!(
+        call(&app, "GET", &format!("/api/sessions/{CHAT}"), Some("alice"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}

@@ -7,6 +7,12 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Companion and chat
+
+- **New request** starts a fresh Companion conversation with its configured
+  model and tools. Protected web chats can start fresh without a local model.
+  Keep the original history by default or explicitly delete the old session.
+
 ### Documents
 
 - Documents and chat attachments report incomplete Excel workbooks and name

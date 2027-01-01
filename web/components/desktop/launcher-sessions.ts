@@ -3,7 +3,7 @@ import type { SessionInfo } from '@/components/chat/session-list';
 import { api } from '@/lib/api';
 
 interface SessionResponse {
-  sessions?: Array<SessionInfo & { context?: { devMode?: boolean; projectName?: string } }>;
+  sessions?: Array<SessionInfo & { context?: { previousCompanion?: boolean; devMode?: boolean; projectName?: string } }>;
   retentionDays?: number;
 }
 
@@ -24,6 +24,7 @@ export function launcherSessionsQuery(workspaceId: string | null) {
             title: session.title || 'Untitled session',
             projectName: session.context?.projectName,
             devMode: session.context?.devMode,
+            previousCompanion: session.context?.previousCompanion,
           })),
       };
     },

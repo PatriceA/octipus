@@ -4066,6 +4066,11 @@
       "group": "sessions"
     },
     {
+      "method": "POST",
+      "path": "/api/sessions/{id}/restart",
+      "group": "sessions"
+    },
+    {
       "method": "GET",
       "path": "/api/sessions/{id}/plan",
       "group": "sessions"

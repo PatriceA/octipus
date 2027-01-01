@@ -54,6 +54,7 @@ import ContextPanel from '@/components/chat/context-panel';
 import { ChatActivityDetails, ChatActivityStrip, type SessionActivity } from '@/components/chat/activity-strip';
 import { deliveryActivity, responseActivity, updateActivity } from '@/components/chat/activity-state';
 import { CLI_QUESTION_TOOL } from '../../../src/shared/cli-questions';
+import { FreshConversation, useRestarting } from '@/components/chat/fresh-conversation';
 import { GlobalPermissionBanner } from '@/components/global-permission-banner';
 import { useVoiceRealtime } from '@/hooks/useVoiceRealtime';
 import type { VoiceStatus } from '@/lib/types/voice';
@@ -120,6 +121,8 @@ export interface FileChange {
 
 // Per-session state
 interface SessionState {
+  previousCompanion?: boolean;
+  protectionLevel?: number;
   messages: ChatMessageData[];
   trackedAgents: Map<string, TrackedAgent>;
   /** Cumulative wall-clock across all completed swarm nodes (ms). */
@@ -148,6 +151,8 @@ interface HistoryRow {
 
 /** `messages` is oldest first; `hasMore` says there are older ones before them. */
 interface HistoryPage {
+  previousCompanion?: boolean;
+  protectionLevel?: number;
   messages: HistoryRow[];
   hasMore?: boolean;
 }
@@ -662,6 +667,8 @@ export default function ChatPage() {
         const from = hole ? new Date(first.createdAt).getTime() : 0;
         return {
           ...prev,
+          previousCompanion: data?.previousCompanion,
+          protectionLevel: data?.protectionLevel,
           messages: reconcileChatMessages(msgs, hole ? prev.messages.filter(message => new Date(message.timestamp).getTime() >= from) : prev.messages),
           older: prev.older === undefined || hole ? (first ? { cursor: first.id, state: 'more' } : null) : prev.older,
         };
@@ -1729,6 +1736,8 @@ export default function ChatPage() {
       }
 
       case 'chat.error': {
+        // A refused turn may be the first indication of a raised protection level.
+        if (sid && !payload.cancelled && sid === activeSessionId) void loadSessionMessages(sid, true);
         if (sid) void queryClient.invalidateQueries({ queryKey: guestLinksKey(sid) });
         // A kept message cancelled before it ran (deleted, or dropped by a
         // stop, here or in another tab): not the running turn's error, which goes on.
@@ -2809,8 +2818,10 @@ export default function ChatPage() {
     if (sessionId) gateway.send({ type: 'voice.set', on: false, sessionId });
   }, [gateway]);
 
+  const restarting = useRestarting(activeSessionId);
+  const previousCompanion = activeState?.previousCompanion || activeRecord?.previousCompanion;
   const isCompanionChat = !!companionSessionId && activeSessionId === companionSessionId;
-  const activeSessionTitle = isCompanionChat ? 'Companion chat' : activeSessionId
+  const activeSessionTitle = previousCompanion ? 'Previous Companion chat' : isCompanionChat ? 'Companion chat' : activeSessionId
     ? activeRecord?.title || 'Untitled work'
     : 'Choose a conversation';
 
@@ -3015,7 +3026,7 @@ export default function ChatPage() {
             onOpenFile={setOpenFilePath}
             onResend={onResend}
             onRetry={onRetry}
-            onBranch={isCompanionChat || remoteWorkspace ? undefined : onBranch}
+            onBranch={previousCompanion || isCompanionChat || remoteWorkspace ? undefined : onBranch}
             onStopAndSend={onStopAndSend}
             sessionId={activeSessionId ?? undefined}
             transcriptPositions={positions === NO_TRANSCRIPT_POSITIONS ? undefined : positions}
@@ -3037,8 +3048,25 @@ export default function ChatPage() {
           {paneVisible && <GlobalPermissionBanner inline sessionId={activeSessionId} />}
         </div>}
 
+        {paneVisible && workspaceId && activeSessionId && !remoteWorkspace && !impersonating &&
+          !previousCompanion && Math.max(activeState?.protectionLevel ?? 0, activeRecord?.protectionLevel ?? 0) >= 3 &&
+          (!activeChannelType || activeChannelType === 'webchat') &&
+          <div className="order-2 max-h-[35dvh] shrink-0 overflow-auto">
+            <FreshConversation workspaceId={workspaceId} sessionId={activeSessionId} companion={isCompanionChat}
+              protectedChat busy={isLoading || !destinationReady || companionChat.isFetching}
+              onStarted={(created, deleted) => {
+                if (destinationRef.current.activeSessionId !== activeSessionId || !visibleCurrentPane()) return;
+                ownSessionsRef.current.add(created.id);
+                setSessions(prev => [created, ...prev.filter(s => !deleted || s.id !== activeSessionId)]);
+                activateSession(created.id, true);
+              }} />
+          </div>}
         {/* Prompt input */}
-        <div className="session-composer order-3 shrink-0">
+        {previousCompanion ? <div className="order-3 shrink-0 p-3 text-center text-sm">
+          This is a previous Companion chat.{' '}
+          {companionSessionId && <button type="button" className="text-primary underline"
+            onClick={() => activateSession(companionSessionId, true)}>Open current Companion</button>}
+        </div> : <div className="session-composer order-3 shrink-0">
           {pickedElement && activeSessionId && !impersonating && <PickedElementCard element={pickedElement}
             onDismiss={() => setPickedElement(null)}
             onAdd={() => {
@@ -3078,7 +3106,7 @@ export default function ChatPage() {
             composerRef={composerRef}
             /* A running turn can still receive guidance through the composer. */
             disabled={showNewSessionDialog}
-            sendBlocked={!paneVisible || !destinationReady}
+            sendBlocked={restarting || !paneVisible || !destinationReady}
             keepPastesInline={isLoading}
             placeholder={showNewSessionDialog ? 'Choose a session type first...' : isCompanionChat ? 'Plan work, check progress, or park an idea...' : !activeSessionId ? 'Open a session from the launcher' : !destinationReady ? 'Type while the session loads…' : 'Send a message or change direction...'}
             voiceError={voiceStartError}
@@ -3092,7 +3120,7 @@ export default function ChatPage() {
             // Voice is the `voice` module's (docs/MODULES.md): off, no toggle.
             onToggleRealtimeMode={voiceOn && destinationReady ? toggleRealtimeMode : undefined}
           />
-        </div>
+        </div>}
       </div>
 
       {openFilePath && activeSessionId && (

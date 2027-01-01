@@ -663,18 +663,26 @@ fn generation(context: &Value) -> String {
 
 // ── repository ───────────────────────────────────────────────────────────
 
-/// `assertScope`: the active personal workspace of an active local user.
-async fn assert_scope(tx: &mut Tx<'_>, s: &Scope) -> R<()> {
+pub(crate) async fn active_scope(
+    tx: &mut Tx<'_>,
+    ws: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
     let found: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM workspaces w JOIN users u ON u.id = w.user_id
          WHERE w.id = $1::uuid AND w.user_id = $2::uuid AND w.kind = 'personal'
            AND w.archived_at IS NULL AND u.is_active = true AND u.kind = 'local' FOR SHARE",
     )
-    .bind(&s.ws)
-    .bind(&s.user)
+    .bind(ws)
+    .bind(user)
     .fetch_optional(&mut **tx)
     .await?;
-    if found.is_none() {
+    Ok(found.is_some())
+}
+
+/// `assertScope`: the active personal workspace of an active local user.
+async fn assert_scope(tx: &mut Tx<'_>, s: &Scope) -> R<()> {
+    if !active_scope(tx, &s.ws, &s.user).await? {
         return Err(fail(
             "scope_unavailable",
             "Companion supervision requires your active personal workspace",

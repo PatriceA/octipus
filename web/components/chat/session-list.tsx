@@ -16,6 +16,8 @@ export interface SessionInfo {
   devMode?: boolean;
   projectName?: string;
   channelType?: string;
+  protectionLevel?: number;
+  previousCompanion?: boolean;
   /** Kept by the user — never auto-deleted by the retention sweep. */
   pinned?: boolean;
   /** Set aside until then. */

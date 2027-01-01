@@ -29,7 +29,9 @@
 
 pub(crate) mod answers;
 pub(crate) mod files;
+mod restart;
 mod search;
+pub(crate) use restart::restart;
 
 pub(crate) use files::changes_command;
 
@@ -1126,9 +1128,17 @@ pub(crate) async fn messages(
                     rows.remove(0);
                 }
                 let next = has_more.then(|| rows[0]["id"].clone());
-                return Ok(Reply::ok(json!({
+                let mut result = json!({
                     "messages": rows, "hasMore": has_more, "nextCursor": next, "aggregated": aggregate,
-                })));
+                });
+                if channel == "webchat" && may_act(Some(&session), &user.id)
+                    && let Some(level) = session.0["protectionLevel"].as_i64().max(octipus_tools::session_level::raised_level(&id)).filter(|n| *n >= 3) {
+                    result["protectionLevel"] = json!(level);
+                }
+                if session.ctx_flag("previousCompanion") {
+                    result["previousCompanion"] = json!(true);
+                }
+                return Ok(Reply::ok(result));
             }
             let rows = bind(format!(
                 "SELECT {} FROM messages m JOIN sessions s ON s.id = m.session_id WHERE {filter}
