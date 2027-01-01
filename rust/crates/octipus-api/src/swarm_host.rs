@@ -2067,7 +2067,9 @@ impl ChildRun<'_> {
                 model_id: row.model_id.clone(),
                 provider: row.provider.clone(),
             });
-            agent = agent.with_log(RunLog::new(Arc::clone(log), trace.as_ref()));
+            agent = agent.with_log(
+                RunLog::new(Arc::clone(log), trace.as_ref()).with_provider(row.provider.clone()),
+            );
         }
         lock(&host.swarm.steering).insert(id.clone(), agent.steering());
         started(&id, Arc::clone(&handle), agent.steering());

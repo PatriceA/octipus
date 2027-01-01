@@ -29,6 +29,15 @@ labels reflect blast radius, not contract guarantees.
   model and tools. Protected web chats can start fresh without a local model.
   Keep the original history by default or explicitly delete the old session.
 
+### Agent measurements
+
+- Recorded runs now include the serving upstream, billed cost, cached and
+  reasoning tokens, error class and batch position, and the calls made inside
+  a codemode script. Values a provider does not report stay `null`.
+- `OCTIPUS_EXPERIMENTS` and `OCTIPUS_OPENROUTER_ONLY` switch on experimental
+  tool routing, error recovery, a smaller prompt and a fixed OpenRouter
+  upstream for comparisons. All are off by default (docs/CONFIGURATION.md).
+
 ### Documents
 
 - Documents and chat attachments report incomplete Excel workbooks and name

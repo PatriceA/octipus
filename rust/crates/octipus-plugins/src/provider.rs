@@ -318,6 +318,7 @@ fn usage(raw: Option<&Value>) -> Usage {
         cache_creation_tokens: cache_write,
         reasoning_tokens: count("reasoningTokens").unwrap_or_default(),
         reported_cost: None,
+        served_by: None,
         available: true,
     }
 }

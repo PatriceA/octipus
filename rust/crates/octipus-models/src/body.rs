@@ -754,6 +754,44 @@ pub(crate) fn openrouter_sticky_key(req: &Request) -> Option<String> {
         .map(|k| format!("{}::{k}", req.model))
 }
 
+/// Names the one `OpenRouter` upstream that may serve this process's calls,
+/// by its slug (`cloudflare`), without fallback to another: a measurement
+/// needs one, and the sticky order below only prefers it.
+pub const OPENROUTER_ONLY_ENV: &str = "OCTIPUS_OPENROUTER_ONLY";
+
+/// The upstream of [`OPENROUTER_ONLY_ENV`], read once.
+#[must_use]
+pub fn openrouter_only() -> Option<&'static str> {
+    static ONLY: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+        let slug = std::env::var(OPENROUTER_ONLY_ENV).ok()?;
+        Some(slug.trim().to_owned()).filter(|s| !s.is_empty())
+    });
+    ONLY.as_deref()
+}
+
+/// The routing of a request: what the model's own settings say, with the
+/// process's pin in place of every choice of upstream. Their other
+/// constraints, such as `zdr` and `data_collection`, stay.
+fn chosen_routing(only: Option<&str>, explicit: Option<Obj>) -> Option<Obj> {
+    let Some(pin) = only_routing(only) else {
+        return explicit;
+    };
+    let mut routing = explicit.unwrap_or_default();
+    for key in ["order", "ignore", "sort"] {
+        routing.shift_remove(key);
+    }
+    routing.extend(pin);
+    Some(routing)
+}
+
+/// The `provider` object that allows `only` and nothing else.
+fn only_routing(only: Option<&str>) -> Option<Obj> {
+    let mut o = Obj::new();
+    o.insert("only".into(), json!([only?]));
+    o.insert("allow_fallbacks".into(), false.into());
+    Some(o)
+}
+
 fn openrouter_body(req: &Request, stream: bool) -> Obj {
     let mut b = Obj::new();
     b.insert("model".into(), req.model.clone().into());
@@ -794,7 +832,10 @@ fn openrouter_body(req: &Request, stream: bool) -> Obj {
             affinity(req, Some(req.cache_scope.as_deref().unwrap_or("root"))),
         );
     }
-    let explicit = b.get("provider").and_then(Value::as_object).cloned();
+    let explicit = chosen_routing(
+        openrouter_only(),
+        b.get("provider").and_then(Value::as_object).cloned(),
+    );
     let pinned = openrouter_sticky_key(req).and_then(|k| prompt_cache::pinned_provider(&k));
     let require = b
         .get("tools")
@@ -1504,6 +1545,23 @@ pub(crate) fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pinned_upstream_allows_no_fallback_and_none_changes_nothing() {
+        assert_eq!(
+            only_routing(Some("cloudflare")).map(Value::from),
+            Some(json!({"only": ["cloudflare"], "allow_fallbacks": false}))
+        );
+        assert!(only_routing(None).is_none());
+        // A model's own routing is kept, but cannot widen the pin.
+        let own = json!({"order": ["novita"], "allow_fallbacks": true, "zdr": true});
+        let own = own.as_object().cloned();
+        assert_eq!(chosen_routing(None, own.clone()), own);
+        assert_eq!(
+            chosen_routing(Some("cloudflare"), own).map(Value::from),
+            Some(json!({"only": ["cloudflare"], "allow_fallbacks": false, "zdr": true}))
+        );
+    }
 
     #[test]
     fn mistral_ids_are_nine_alphanumerics() {

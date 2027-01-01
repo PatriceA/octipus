@@ -33,14 +33,15 @@ use crate::compaction::{
 };
 use crate::guards::{
     FailureStreak, GuardAction, RepeatedFailures, StreakVerdict, block_response,
-    ensure_child_relay, guard_input, guard_output, strip_swarm_scaffolding,
+    ensure_child_relay, guard_input, guard_output, skill_key, strip_swarm_scaffolding,
 };
 use crate::model::ChatModel;
 use crate::prompt::{assemble_system_prompt, build_pre_hook_volatile_parts};
 use crate::steering::Steering;
 use crate::swarm::{ChildResult, ChildStatus, DetachedChildren};
+use crate::tool_errors::{ErrorClass, invalid_call, safe_read, skill_tool};
 use crate::tool_events;
-use crate::trajectories::RunLog;
+use crate::trajectories::{RunLog, ToolStep};
 
 type ToolFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
@@ -300,6 +301,8 @@ pub struct Agent<M> {
     /// This turn's messages a compaction took out of `messages`.
     turn_compacted: Vec<Message>,
     log: Option<RunLog>,
+    /// [`Agent::with_recovery`]'s route.
+    recovery: Option<String>,
 }
 
 /// How far a turn is, across its answers.
@@ -311,6 +314,89 @@ struct Progress {
     reported: Vec<String>,
     /// An answer was written without them: the turn that merges them failed.
     unmerged: bool,
+}
+
+/// The pause before a failed read runs again.
+const READ_RETRY_DELAY: Duration = Duration::from_millis(250);
+
+fn step<'a>(
+    name: &'a str,
+    id: Option<&'a str>,
+    batch: (usize, usize),
+    took: Option<Duration>,
+) -> ToolStep<'a> {
+    ToolStep {
+        name,
+        id,
+        batch: Some(batch),
+        error: None,
+        took,
+    }
+}
+
+fn same_problem(first: usize) -> String {
+    format!(
+        "Not run: the same problem as call {} of this batch. Its answer says what to do instead.",
+        first + 1
+    )
+}
+
+/// What the calls of one batch were already told, so equivalent invalid
+/// calls get one correction.
+#[derive(Debug, Default)]
+struct Corrections {
+    /// Problem → the call that was told.
+    told: std::collections::HashMap<String, usize>,
+    routed: bool,
+}
+
+impl Corrections {
+    fn seen(&self, call: &octipus_models::ToolCall) -> Option<usize> {
+        self.told
+            .get(&skill_key(&call.name, &call.arguments)?)
+            .copied()
+    }
+
+    /// The answer to a call that cannot run because of `why`.
+    fn invalid(
+        &mut self,
+        call: &octipus_models::ToolCall,
+        why: &str,
+        route: &str,
+        at: usize,
+    ) -> String {
+        if let Some(first) = self.told.get(why) {
+            return same_problem(*first);
+        }
+        self.told.insert(why.to_owned(), at);
+        let mut text = format!("Not run: {why} Change the call; the same one is refused again.");
+        self.add_route(&call.name, &mut text, route);
+        text
+    }
+
+    /// Add the way out to the failed skill reference `error` of a call that
+    /// ran, and remember it for the rest of the batch.
+    fn explain(
+        &mut self,
+        call: &octipus_models::ToolCall,
+        error: &mut String,
+        route: &str,
+        at: usize,
+    ) {
+        if ErrorClass::of(error) == ErrorClass::InvalidReference
+            && let Some(key) = skill_key(&call.name, &call.arguments)
+        {
+            self.told.entry(key).or_insert(at);
+            self.add_route(&call.name, error, route);
+        }
+    }
+
+    fn add_route(&mut self, name: &str, text: &mut String, route: &str) {
+        if skill_tool(name) && !route.is_empty() && !std::mem::replace(&mut self.routed, true) {
+            text.push(' ');
+            text.push_str(route);
+        }
+    }
 }
 
 /// Stops the agent's pending children when its run ends, however it ends.
@@ -396,6 +482,7 @@ impl<M: ChatModel> Agent<M> {
             turn_from: 0,
             turn_compacted: Vec::new(),
             log: None,
+            recovery: None,
         }
     }
 
@@ -443,6 +530,15 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_usage_sink(mut self, sink: UsageSink) -> Self {
         self.usage_sink = Some(sink);
+        self
+    }
+
+    /// Answer invalid calls before they run and stop repeated ones at once;
+    /// `route` says how this agent reaches files and commands.
+    #[must_use]
+    pub fn with_recovery(mut self, route: impl Into<String>) -> Self {
+        self.recovery = Some(route.into());
+        self.repeats.be_strict();
         self
     }
 
@@ -624,6 +720,7 @@ impl<M: ChatModel> Agent<M> {
             if let Some(handle) = &self.handle {
                 handle.steering_read(guidance.len());
             }
+            self.repeats.allow_denied();
             self.messages.extend(guidance);
         }
     }
@@ -646,9 +743,12 @@ impl<M: ChatModel> Agent<M> {
         out
     }
 
-    fn log_tool(&self, name: &str, out: &Result<String, String>, took: Option<Duration>) {
+    fn log_tool(&self, step: ToolStep<'_>, out: &Result<String, String>) {
         if let Some(log) = &self.log {
-            log.tool_call(name, out.is_ok(), took);
+            log.tool_call(&ToolStep {
+                error: out.as_ref().err().map(|e| ErrorClass::of(e)),
+                ..step
+            });
         }
     }
 
@@ -727,7 +827,7 @@ impl<M: ChatModel> Agent<M> {
         );
     }
 
-    fn unknown_tool(&self, name: &str) -> Result<String, String> {
+    fn unknown_tool(&self, name: &str, batch: (usize, usize)) -> Result<String, String> {
         // The nearest advertised names, so the next call can be a real one.
         let words: Vec<&str> = name
             .split(['_', '-', '.'])
@@ -750,7 +850,7 @@ impl<M: ChatModel> Agent<M> {
         });
         // The model made the name up: it may hold anything, and the log holds
         // no content.
-        self.log_tool("unknown", &out, None);
+        self.log_tool(step("unknown", None, batch, None), &out);
         out
     }
 
@@ -792,7 +892,19 @@ impl<M: ChatModel> Agent<M> {
         }
         // A `parallelGroup` of spawns runs side by side first, without
         // per-call completion events (Node's `executeParallelSwarmGroups`).
-        let parallel = tool_events::parallel_spawns(&calls);
+        let mut parallel = tool_events::parallel_spawns(&calls);
+        // One that may not run sends the group through the checks below.
+        if self.recovery.is_some()
+            && parallel.iter().any(|&i| {
+                let call = &calls[i];
+                self.repeats.refusal(&call.name, &call.arguments).is_some()
+                    || self
+                        .correction(call, &mut Corrections::default(), i)
+                        .is_some()
+            })
+        {
+            parallel.clear();
+        }
         let runs: Vec<ToolFuture> = parallel
             .iter()
             .filter_map(|&i| self.dispatch(&calls[i]))
@@ -809,32 +921,69 @@ impl<M: ChatModel> Agent<M> {
                 .into_iter()
                 .zip(outs)
                 .map(|(i, (out, took))| {
-                    self.log_tool(&calls[i].name, &out, Some(took));
+                    let call = &calls[i];
+                    self.log_tool(
+                        step(&call.name, Some(&call.id), (i, calls.len()), Some(took)),
+                        &out,
+                    );
                     (i, out)
                 })
                 .collect()
         } else {
             Vec::new()
         };
+        if self.recovery.is_some() {
+            self.repeats.record_round(
+                fanned
+                    .iter()
+                    .map(|(i, out)| (calls[*i].name.as_str(), &calls[*i].arguments, out)),
+            );
+        }
         let mut outcomes = Vec::with_capacity(calls.len());
         let mut refused = vec![false; calls.len()];
+        let mut corrections = Corrections::default();
         for (i, call) in calls.iter().enumerate() {
+            let batch = (i, calls.len());
             if let Some(at) = fanned.iter().position(|(j, _)| *j == i) {
                 outcomes.push(fanned.swap_remove(at).1);
+                continue;
+            }
+            if let Some(why) = self.correction(call, &mut corrections, i) {
+                refused[i] = true;
+                let why = Err(why);
+                self.log_tool(step(&call.name, Some(&call.id), batch, None), &why);
+                outcomes.push(why);
                 continue;
             }
             if let Some(why) = self.repeats.refusal(&call.name, &call.arguments) {
                 refused[i] = true;
                 // The name may be made up: the log holds no content.
-                self.log_tool("repeat", &Err(String::new()), None);
-                outcomes.push(Err(why));
+                let why = Err(why);
+                self.log_tool(step("repeat", None, batch, None), &why);
+                outcomes.push(why);
                 continue;
             }
             let out = match self.dispatch(call) {
                 Some(run) => {
                     let started = std::time::Instant::now();
-                    let out = self.unless_stopped(run).await?;
-                    self.log_tool(&call.name, &out, Some(started.elapsed()));
+                    let mut out = self.unless_stopped(run).await?;
+                    let id = Some(call.id.as_str());
+                    self.log_tool(step(&call.name, id, batch, Some(started.elapsed())), &out);
+                    if self.may_read_again(&call.name, &out)
+                        && let Some(run) = self.dispatch(call)
+                    {
+                        let again = std::time::Instant::now();
+                        out = self
+                            .unless_stopped(async {
+                                tokio::time::sleep(READ_RETRY_DELAY).await;
+                                run.await
+                            })
+                            .await?;
+                        self.log_tool(step(&call.name, id, batch, Some(again.elapsed())), &out);
+                    }
+                    if let (Some(route), Err(e)) = (&self.recovery, &mut out) {
+                        corrections.explain(call, e, route, i);
+                    }
                     if let Some(handle) = &self.handle {
                         let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                         handle.emit(
@@ -849,8 +998,14 @@ impl<M: ChatModel> Agent<M> {
                     }
                     out
                 }
-                None => self.unknown_tool(&call.name),
+                None => self.unknown_tool(&call.name, batch),
             };
+            // In the order they ran: a denial counts for the rest of the
+            // batch, and a write after a failed read allows that read again.
+            if self.recovery.is_some() {
+                self.repeats
+                    .record_round([(call.name.as_str(), &call.arguments, &out)]);
+            }
             outcomes.push(out);
         }
         if let Some(handle) = &self.handle {
@@ -861,14 +1016,16 @@ impl<M: ChatModel> Agent<M> {
                 .collect();
             handle.emit(AgentEventKind::Observation, json!({"results": results}));
         }
-        self.repeats.record_round(
-            calls
-                .iter()
-                .zip(&outcomes)
-                .zip(refused)
-                .filter(|(_, refused)| !refused)
-                .map(|((call, out), _)| (call.name.as_str(), &call.arguments, out)),
-        );
+        if self.recovery.is_none() {
+            self.repeats.record_round(
+                calls
+                    .iter()
+                    .zip(&outcomes)
+                    .zip(refused)
+                    .filter(|(_, refused)| !refused)
+                    .map(|((call, out), _)| (call.name.as_str(), &call.arguments, out)),
+            );
+        }
         // A final tool that errored did not finish anything (tool-executor.ts).
         if calls
             .iter()
@@ -896,6 +1053,33 @@ impl<M: ChatModel> Agent<M> {
             self.messages.push(Message::tool_result(call, content));
         }
         Ok((calls.len(), errors))
+    }
+
+    /// Why `call` is answered without running (the `recovery` experiment): it
+    /// is certain to fail, or an earlier call of the batch had its problem.
+    fn correction(
+        &self,
+        call: &octipus_models::ToolCall,
+        corrections: &mut Corrections,
+        at: usize,
+    ) -> Option<String> {
+        let route = self.recovery.as_ref()?;
+        if let Some(first) = corrections.seen(call) {
+            return Some(same_problem(first));
+        }
+        let spec = &self.tools.iter().find(|t| t.spec.name == call.name)?.spec;
+        let why = invalid_call(call, spec)?;
+        Some(corrections.invalid(call, &why, route, at))
+    }
+
+    /// One more try, without the model, for a read that failed for a reason
+    /// that may pass. Nothing that changes anything is ever run again.
+    fn may_read_again(&self, name: &str, out: &Result<String, String>) -> bool {
+        self.recovery.is_some()
+            && safe_read(name)
+            && out
+                .as_ref()
+                .is_err_and(|e| ErrorClass::of(e) == ErrorClass::Transient)
     }
 
     /// The run of `call`: an advertised tool, else the fallback's; `None`

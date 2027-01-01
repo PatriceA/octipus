@@ -15,6 +15,9 @@ pub struct Usage {
     pub reasoning_tokens: u64,
     /// USD the provider reported for the call (`openrouter` `cost`).
     pub reported_cost: Option<f64>,
+    /// The upstream that served the call, where a gateway names it
+    /// (`OpenRouter`'s `provider`).
+    pub served_by: Option<String>,
     /// False when the provider sent no usage; zero is otherwise a real count.
     pub available: bool,
 }
@@ -70,7 +73,20 @@ fn fold(raw: Option<&Value>) -> (u64, Option<u64>, u64) {
     if write_openai == 0 {
         input += write_anthropic;
     }
-    (input.max(read + write), (read > 0).then_some(read), write)
+    // A reported zero is a cold cache; only a missing field is unknown.
+    let reported_read = [
+        &["prompt_tokens_details", "cached_tokens"][..],
+        &["input_tokens_details", "cached_tokens"],
+        &["prompt_cache_hit_tokens"],
+        &["cache_read_input_tokens"],
+    ]
+    .iter()
+    .any(|path| first(raw, &[path]).is_some_and(Value::is_u64));
+    (
+        input.max(read + write),
+        reported_read.then_some(read),
+        write,
+    )
 }
 
 /// Usage of an OpenAI-shaped (or Anthropic-named) `usage` object.
@@ -110,7 +126,22 @@ pub fn normalize(raw: Option<&Value>) -> Usage {
             .and_then(|r| r.get("cost"))
             .and_then(Value::as_f64)
             .filter(|c| c.is_finite() && *c >= 0.0),
+        served_by: None,
         available,
+    }
+}
+
+/// [`normalize`] of a whole OpenAI-shaped answer or event: its `usage`, and
+/// the upstream it names.
+#[must_use]
+pub fn of_answer(data: &Value) -> Usage {
+    Usage {
+        served_by: data
+            .get("provider")
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned),
+        ..normalize(data.get("usage"))
     }
 }
 
@@ -127,6 +158,7 @@ pub fn anthropic(raw: Option<&Value>) -> Usage {
         cache_creation_tokens,
         reasoning_tokens: count(first(raw, &[&["output_tokens_details", "thinking_tokens"]])),
         reported_cost: None,
+        served_by: None,
         available: raw.is_some_and(|r| !r.is_null()),
     }
 }
@@ -184,6 +216,29 @@ mod tests {
         assert_eq!((u.cache_read_tokens, u.cache_creation_tokens), (Some(7), 4));
         assert_eq!(u.reasoning_tokens, 2);
         assert_eq!(u.reported_cost, None);
+    }
+
+    #[test]
+    fn the_upstream_is_kept_only_when_the_gateway_names_it() {
+        let served = |v: Value| of_answer(&v).served_by;
+        let usage = json!({"prompt_tokens": 1});
+        assert_eq!(
+            served(json!({"provider": "Cloudflare", "usage": usage})).as_deref(),
+            Some("Cloudflare")
+        );
+        assert_eq!(served(json!({"provider": "", "usage": usage})), None);
+        assert_eq!(served(json!({"usage": usage})), None);
+    }
+
+    #[test]
+    fn a_reported_zero_of_cache_reads_is_not_unknown() {
+        let read = |v: Value| normalize(Some(&v)).cache_read_tokens;
+        let with =
+            |n: Value| json!({"prompt_tokens": 9, "prompt_tokens_details": {"cached_tokens": n}});
+        assert_eq!(read(with(json!(0))), Some(0));
+        assert_eq!(read(with(json!(4))), Some(4));
+        assert_eq!(read(with(Value::Null)), None);
+        assert_eq!(read(json!({"prompt_tokens": 9})), None);
     }
 
     #[test]

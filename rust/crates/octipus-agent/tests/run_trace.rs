@@ -465,6 +465,29 @@ async fn the_compact_record_lists_steps_tokens_and_models_without_content() {
     );
     assert_eq!(steps[0]["tokensIn"], 10);
     assert_eq!(steps[0]["tokensOut"], 2);
+    // What nobody reported is unknown, never zero.
+    for key in [
+        "cachedTokens",
+        "costUsd",
+        "servedBy",
+        "timeToFirstTokenMs",
+        "generationMs",
+    ] {
+        assert_eq!(steps[0].get(key), Some(&json!(null)), "{key}");
+    }
+    assert_eq!(steps[0]["provider"], info().provider);
+    // The place in the batch and the class of a failure, and no id for a
+    // name the model made up.
+    assert_eq!(steps[1]["operationId"], "c1");
+    assert_eq!(
+        (&steps[2]["batchIndex"], &steps[2]["batchSize"]),
+        (&json!(1), &json!(4))
+    );
+    assert_eq!(steps[2]["errorClass"], "other");
+    assert!(steps[1].get("errorClass").is_none());
+    assert_eq!(steps[3]["errorClass"], "invalid_reference");
+    assert!(steps[3]["operationId"].is_null());
+    assert_eq!(record["runtime"]["variants"], json!([]));
     assert!(steps[0]["durationMs"].is_u64() && steps[1]["durationMs"].is_u64());
     assert!(steps[0]["timestamp"].is_string());
     assert!(steps[5].get("tokensIn").is_none());

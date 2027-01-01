@@ -53,4 +53,5 @@ mod swarm_routing_parity;
 mod swarm_workspace_models_pg;
 mod swarm_worktree;
 mod trajectory_pg;
+mod variants;
 mod work_plan_parity;

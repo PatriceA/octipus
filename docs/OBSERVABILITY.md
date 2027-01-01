@@ -180,6 +180,14 @@ Every root turn that ran an agent leaves one JSON line in
 turn's model and tool calls, those of its child agents included, with model or
 tool name (`unknown` for a tool that does not exist), tokens, duration and
 outcome, never arguments or content.
+A model call also has the upstream that served it, its request ID, billed cost
+and cached and reasoning tokens; a tool call its operation ID, error class and
+position in the batch. What the provider did not report is `null`, as are time
+to first token and generation time, because root turns do not stream. Calls made
+inside a codemode script are `script_call` steps and `list_tools` adds a
+`tool_lookup` step with its timings. `runtime` has the version, prompt tier,
+active experiments and `build`, which is `null` unless the binary was compiled
+with `OCTIPUS_BUILD` set, for example to the commit.
 `totalTokens` counts what the providers reported. `verification` has the counts
 of the checks recorded in the session while the turn ran, whoever caused them,
 and `trace` the path of its full trace,

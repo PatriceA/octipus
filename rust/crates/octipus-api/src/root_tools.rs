@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::AppState;
 use crate::swarm_host::Caller;
+use octipus_agent::trajectories::TurnLog;
 
 /// The names [`call`] serves.
 pub(crate) const SERVED: &[&str] = &[
@@ -67,6 +68,17 @@ struct Host {
     // Weak: the executor owns `Shared`, which owns this host.
     outer: Outer,
     session: String,
+    /// The turn's record of calls.
+    log: Option<Arc<TurnLog>>,
+}
+
+/// The record of the running turn `caller` belongs to, if it keeps one.
+fn turn_log(caller: &Caller) -> Option<Arc<TurnLog>> {
+    let state = caller.state.upgrade()?;
+    let id = crate::skill_tools::agent(caller, &state)?.id;
+    crate::agent_host::live_manager(&state)?
+        .get(&id)?
+        .turn_log()
 }
 
 impl CodemodeHost for Host {
@@ -90,7 +102,9 @@ impl CodemodeHost for Host {
     fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
         let outer = self.outer.upgrade();
         let run = outer.as_ref().and_then(|o| o(&call.name, call.arguments));
-        let name = call.name;
+        let (id, name) = (call.id, call.name);
+        let log = self.log.clone();
+        let started = std::time::Instant::now();
         Box::pin(async move {
             if outer.is_none() {
                 return Err(ToolError::Failed(
@@ -112,6 +126,9 @@ impl CodemodeHost for Host {
                     Err(e) => (Value::Null, Some(e)),
                 },
             };
+            if let Some(log) = log {
+                log.script_call(&id, &name, error.as_deref(), started.elapsed());
+            }
             Ok(NestedResult {
                 result,
                 error,
@@ -380,6 +397,34 @@ async fn mcp_section(caller: &Caller) -> Value {
     )
 }
 
+async fn list_tools(caller: &Caller, args: &Value) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    let all: Vec<ToolSummary> = offered(caller)
+        .await
+        .iter()
+        .map(|t| ToolSummary {
+            name: t.name.clone(),
+            description: t.description.clone(),
+        })
+        .collect();
+    let registry = started.elapsed();
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+    // Embedding ranking, else keyword ranking; no match lists everything.
+    let ranked = match embed_rank(&all, query, SEARCH_LIMIT, &caller.session_id).await {
+        Some(r) => r,
+        None if !query.trim().is_empty() => keyword_rank(&all, query, SEARCH_LIMIT),
+        None => Vec::new(),
+    };
+    let shown = if ranked.is_empty() { all } else { ranked };
+    let ranking = started.elapsed().saturating_sub(registry);
+    let out = serde_json::to_string(&shown).map_err(|e| e.to_string())?;
+    if let Some(log) = turn_log(caller) {
+        let serialization = started.elapsed().saturating_sub(registry + ranking);
+        log.tool_lookup(registry, ranking, serialization);
+    }
+    Ok(out)
+}
+
 /// One of [`SERVED`], for `caller`.
 pub(crate) async fn call(
     name: &str,
@@ -388,25 +433,7 @@ pub(crate) async fn call(
     shared: &Shared,
 ) -> Result<String, String> {
     match name {
-        "list_tools" => {
-            let all: Vec<ToolSummary> = offered(caller)
-                .await
-                .iter()
-                .map(|t| ToolSummary {
-                    name: t.name.clone(),
-                    description: t.description.clone(),
-                })
-                .collect();
-            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
-            // Embedding ranking, else keyword ranking; no match lists everything.
-            let ranked = match embed_rank(&all, query, SEARCH_LIMIT, &caller.session_id).await {
-                Some(r) => r,
-                None if !query.trim().is_empty() => keyword_rank(&all, query, SEARCH_LIMIT),
-                None => Vec::new(),
-            };
-            let shown = if ranked.is_empty() { all } else { ranked };
-            Ok(serde_json::to_string(&shown).map_err(|e| e.to_string())?)
-        }
+        "list_tools" => list_tools(caller, &args).await,
         "describe_tool" => {
             let n = args.get("name");
             let Some(n) = n.and_then(Value::as_str) else {
@@ -483,6 +510,14 @@ pub(crate) async fn call(
 
 // ── codemode ──────────────────────────────────────────────────────────────
 
+/// Experiments are the root's: a child agent's scripts report as before.
+const fn script_recovery(
+    parent: &crate::turn_tools::AgentRef,
+    variants: octipus_agent::Variants,
+) -> bool {
+    variants.recovery && matches!(parent, crate::turn_tools::AgentRef::RootOf(_))
+}
+
 async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<String, String> {
     let outer = shared
         .outer
@@ -496,10 +531,14 @@ async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<Strin
             tools: Arc::clone(&tools),
             outer,
             session: caller.session_id.clone(),
+            log: turn_log(caller),
         };
         Cm {
             tools,
-            run: Codemode::new(Arc::new(host)),
+            run: Codemode::new(Arc::new(host)).with_recovery(script_recovery(
+                &caller.parent,
+                octipus_agent::Variants::active(),
+            )),
         }
     });
     *cm.tools.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -1428,6 +1467,17 @@ mod tests {
         assert!(visual_only.contains("visual__analyze_page"));
         assert!(visual_only.contains("visual__compare_pages"));
         assert!(!visual_only.contains("browser__open"));
+    }
+
+    #[test]
+    fn script_recovery_is_the_roots_and_off_by_default() {
+        use crate::turn_tools::AgentRef;
+        use octipus_agent::Variants;
+        let (root, child) = (AgentRef::RootOf("s".into()), AgentRef::Fixed("a".into()));
+        let on = Variants::parse("recovery").unwrap();
+        assert!(script_recovery(&root, on));
+        assert!(!script_recovery(&child, on));
+        assert!(!script_recovery(&root, Variants::default()));
     }
 
     #[test]

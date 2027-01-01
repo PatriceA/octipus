@@ -174,7 +174,7 @@ fn openai_completion(
         content,
         tool_calls: Vec::new(),
         finish_reason: s(choice.get("finish_reason")).unwrap_or_else(|| "stop".into()),
-        usage: usage::normalize(data.get("usage")),
+        usage: usage::of_answer(data),
         model: s(data.get("model")).unwrap_or_else(|| req.model.clone()),
         request_id: s(data.get("id")),
         latency_ms,
@@ -696,7 +696,7 @@ impl OpenAiStream {
         let mut out = Vec::new();
         if data.get("usage").is_some_and(|u| !u.is_null()) {
             out.push(StreamChunk {
-                usage: Some(usage::normalize(data.get("usage"))),
+                usage: Some(usage::of_answer(&data)),
                 request_id: s(data.get("id")),
                 model: s(data.get("model")),
                 ..StreamChunk::default()

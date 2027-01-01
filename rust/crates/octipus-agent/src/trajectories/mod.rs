@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
 use crate::classifier::Classification;
+use crate::tool_errors::ErrorClass;
 
 pub mod blank;
 pub mod trace;
@@ -133,7 +134,13 @@ impl TurnLog {
 
     /// A finished model call. Tokens are the provider's; one that reports
     /// none leaves them out.
-    fn llm_call(&self, requested: &str, out: &Result<Completion, ClassifiedError>, took: Duration) {
+    fn llm_call(
+        &self,
+        provider: Option<&str>,
+        requested: &str,
+        out: &Result<Completion, ClassifiedError>,
+        took: Duration,
+    ) {
         let model = out
             .as_ref()
             .ok()
@@ -150,22 +157,93 @@ impl TurnLog {
             if u.available || u.total_tokens > 0 {
                 step["tokensIn"] = json!(u.input_tokens);
                 step["tokensOut"] = json!(u.output_tokens);
+                // `None`: the provider did not report cache reads, which is
+                // not the same as none.
+                step["cachedTokens"] = json!(u.cache_read_tokens);
+                step["cacheWriteTokens"] = json!(u.cache_creation_tokens);
+                step["reasoningTokens"] = json!(u.reasoning_tokens);
             }
+            step["servedBy"] = json!(u.served_by);
+            step["costUsd"] = json!(u.reported_cost);
+            step["requestId"] = json!(c.request_id.as_deref().and_then(plain_id));
         }
+        step["provider"] = json!(provider);
+        // ponytail: the loop reads whole answers, so neither is known; a
+        // streaming loop would fill both.
+        step["timeToFirstTokenMs"] = Value::Null;
+        step["generationMs"] = Value::Null;
         step["durationMs"] = json!(millis(took));
         step["outcome"] = json!(if out.is_ok() { "ok" } else { "error" });
         self.push(step, tokens, Some(model));
     }
 
-    /// A finished tool call; `took` is `None` for a call that never ran.
-    fn tool_call(&self, name: &str, ok: bool, took: Option<Duration>) {
-        let mut step = json!({"timestamp": iso(Utc::now()), "kind": "tool_call", "tool": name});
-        if let Some(took) = took {
+    fn tool_call(&self, call: &ToolStep<'_>) {
+        let mut step =
+            json!({"timestamp": iso(Utc::now()), "kind": "tool_call", "tool": call.name});
+        step["operationId"] = json!(call.id.and_then(plain_id));
+        if let Some((index, size)) = call.batch {
+            step["batchIndex"] = json!(index);
+            step["batchSize"] = json!(size);
+        }
+        if let Some(took) = call.took {
             step["durationMs"] = json!(millis(took));
         }
-        step["outcome"] = json!(if ok { "ok" } else { "error" });
+        step["outcome"] = json!(if call.error.is_none() { "ok" } else { "error" });
+        if let Some(class) = call.error {
+            step["errorClass"] = json!(class.as_str());
+        }
         self.push(step, 0, None);
     }
+
+    /// A tool call that a codemode script made. The script itself is a
+    /// `tool_call`; its calls are a kind of their own, so counts of tool
+    /// calls stay what they were.
+    pub fn script_call(&self, id: &str, name: &str, error: Option<&str>, took: Duration) {
+        let mut step = json!({
+            "timestamp": iso(Utc::now()), "kind": "script_call", "tool": name,
+            "operationId": plain_id(id), "durationMs": millis(took),
+            "outcome": if error.is_none() { "ok" } else { "error" },
+        });
+        if let Some(e) = error {
+            step["errorClass"] = json!(ErrorClass::of(e).as_str());
+        }
+        self.push(step, 0, None);
+    }
+
+    /// Where the time of one tool lookup went. What its `tool_call` took
+    /// beyond these parts was spent before the lookup began: permissions,
+    /// hooks and waiting.
+    pub fn tool_lookup(&self, registry: Duration, ranking: Duration, serialization: Duration) {
+        self.push(
+            json!({
+                "timestamp": iso(Utc::now()), "kind": "tool_lookup",
+                "registryMs": millis(registry), "rankingMs": millis(ranking),
+                "serializationMs": millis(serialization),
+            }),
+            0,
+            None,
+        );
+    }
+}
+
+/// One finished tool call of an agent's loop, without its content.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ToolStep<'a> {
+    pub name: &'a str,
+    /// The call's id, unless the model made the tool up.
+    pub id: Option<&'a str>,
+    /// Its place in the model's batch and the batch's size.
+    pub batch: Option<(usize, usize)>,
+    pub error: Option<ErrorClass>,
+    /// `None` for a call that never ran.
+    pub took: Option<Duration>,
+}
+
+/// `id` when it looks like one. Providers choose these, and a record holds no
+/// content.
+fn plain_id(id: &str) -> Option<&str> {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':');
+    (!id.is_empty() && id.len() <= 128 && id.bytes().all(ok)).then_some(id)
 }
 
 fn millis(d: Duration) -> u64 {
@@ -180,6 +258,7 @@ fn millis(d: Duration) -> u64 {
 pub struct RunLog {
     turn: Arc<TurnLog>,
     trace: Option<Arc<Capture>>,
+    provider: Option<String>,
 }
 
 impl RunLog {
@@ -188,7 +267,15 @@ impl RunLog {
         Self {
             turn,
             trace: trace.map(TraceRun::capture),
+            provider: None,
         }
+    }
+
+    /// Name the provider of the agent's model in its calls.
+    #[must_use]
+    pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
+        self.provider = Some(provider.into());
+        self
     }
 
     pub(crate) fn request(&self, r: &Request) {
@@ -203,7 +290,8 @@ impl RunLog {
         out: &Result<Completion, ClassifiedError>,
         took: Duration,
     ) {
-        self.turn.llm_call(requested, out, took);
+        self.turn
+            .llm_call(self.provider.as_deref(), requested, out, took);
         if let Some(t) = &self.trace {
             t.answer(out, millis(took));
         }
@@ -216,11 +304,12 @@ impl RunLog {
         out: &Result<Completion, ClassifiedError>,
         took: Duration,
     ) {
-        self.turn.llm_call(requested, out, took);
+        self.turn
+            .llm_call(self.provider.as_deref(), requested, out, took);
     }
 
-    pub(crate) fn tool_call(&self, name: &str, ok: bool, took: Option<Duration>) {
-        self.turn.tool_call(name, ok, took);
+    pub(crate) fn tool_call(&self, call: &ToolStep<'_>) {
+        self.turn.tool_call(call);
     }
 }
 
@@ -298,6 +387,7 @@ pub struct TrajectoryRecorder {
     opts: RecorderOptions,
     started_at: DateTime<Utc>,
     classification: Value,
+    prompt_tier: Option<&'static str>,
     disabled: bool,
     log: Arc<TurnLog>,
     /// The root agent's full trace, once it runs.
@@ -343,6 +433,7 @@ impl TrajectoryRecorder {
             opts,
             started_at: Utc::now(),
             classification: to_classification(None),
+            prompt_tier: None,
             log: Arc::default(),
             trace: None,
             secrets: Secrets {
@@ -382,9 +473,11 @@ impl TrajectoryRecorder {
             return None;
         }
         self.secrets.begun = Some(self.read_secrets());
+        let provider = run.provider.clone();
         self.trace = self.log.open_trace(run);
         let log = Arc::clone(&self.log);
-        Some((Arc::clone(&log), RunLog::new(log, self.trace.as_ref())))
+        let run_log = RunLog::new(Arc::clone(&log), self.trace.as_ref()).with_provider(provider);
+        Some((log, run_log))
     }
 
     /// The turn left nothing to record; its child agents' traces go too.
@@ -401,6 +494,11 @@ impl TrajectoryRecorder {
     #[must_use]
     pub fn is_disabled(&self) -> bool {
         self.disabled
+    }
+
+    /// The prompt tier the root agent runs with.
+    pub fn set_prompt_tier(&mut self, lite: bool) {
+        self.prompt_tier = Some(if lite { "lite" } else { "full" });
     }
 
     /// `setClassification`: last write wins.
@@ -429,6 +527,15 @@ impl TrajectoryRecorder {
             "endedAt": iso(ended_at),
             "userMessage": user,
             "classification": self.classification,
+            "runtime": {
+                "version": env!("CARGO_PKG_VERSION"),
+                // `null` unless the build named itself: two builds can share
+                // a version.
+                "build": option_env!("OCTIPUS_BUILD"),
+                "promptTier": self.prompt_tier,
+                "variants": crate::Variants::active().names(),
+                "upstreamOnly": octipus_models::openrouter_only(),
+            },
             "steps": [],
             "finalResponse": resp,
             "outcome": outcome.compact(),

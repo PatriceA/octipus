@@ -50,6 +50,7 @@ mod tests {
             closing: None,
             lite: false,
             local: true,
+            variants: octipus_agent::Variants::default(),
             model: "m",
             context_window: None,
             session_context: &serde_json::json!({}),
