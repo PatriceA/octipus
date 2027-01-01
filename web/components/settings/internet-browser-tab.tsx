@@ -96,6 +96,10 @@ export function InternetBrowserTab({ isAdmin }: { isAdmin: boolean }) {
           Octipus can search the web and read public pages directly over HTTP on both native and Docker installations.
           This works without a browser. By default, search uses Mwmbl.
         </p>
+        <p>
+          Public PDF links up to 4 MiB can be read through the first 50 pages if they contain text.
+          For PDFs, direct installations need Poppler’s <code>pdftotext</code>. The Docker image includes it.
+        </p>
         <p className="text-sm text-on-surface-variant">
           To prefer a SearXNG instance, set <code>SEARXNG_URL</code> in the server environment and restart Octipus.
           The instance must allow JSON search results and be reachable from the server.

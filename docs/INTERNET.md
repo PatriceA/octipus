@@ -9,6 +9,7 @@ provider is reachable.
 | --- | --- | --- |
 | Search public information | Built in | Built in |
 | Read HTML, text, Markdown, JSON or XML | Built in | Built in |
+| Read public PDFs | Install Poppler’s `pdftotext` on the server | Included in the image |
 | Interact with a website or render JavaScript | Install Chrome or Chromium on the server | Chromium is included in the image |
 | Use an existing personal sign-in | Optional [browser extension](BROWSER-EXTENSION.md) | Same extension |
 | Use a shared search service | Optional SearXNG endpoint | Same endpoint or optional Compose service |
@@ -25,6 +26,18 @@ executables and installed Playwright caches. To choose another executable, set
 administrator check launches a sandboxed browser. If a browser cannot start,
 public HTTP reading remains available. Check with your administrator if your
 machine blocks browser processes. Keep Chromium's sandbox enabled.
+
+## Reading reports
+
+Ask “Read this linked annual report and cite the source.” For public PDF
+links, Octipus reads the text layer of the first 50 pages. The input limit is
+4 MiB and the extracted text limit is 1 MiB. Long answers may also be clipped
+to the requested length. Check the original before treating an excerpt as a
+complete report. Image-only scans need OCR and encrypted files may be unreadable.
+
+On a direct installation, make sure `pdftotext -v` works under the account that
+runs Octipus. On Debian or Ubuntu, install `poppler-utils` for this feature.
+Ordinary search and HTML reading work without Poppler.
 
 ## Choosing where queries go
 
