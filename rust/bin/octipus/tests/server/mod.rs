@@ -57,7 +57,7 @@ impl Server {
                 .env_clear()
                 .current_dir(work)
                 .arg(command)
-                .env("PATH", std::env::var_os("PATH").unwrap())
+                .env("PATH", system_path())
                 .env("HOME", work)
                 .env("NODE_ENV", "test")
                 .env("LOG_FORMAT", "json")
@@ -95,6 +95,15 @@ impl Server {
         self.process.kill().unwrap();
         self.process.wait().unwrap();
     }
+}
+
+/// `PATH` without what a developer installed in their home directory: the
+/// server would find and start their Codex or Claude.
+fn system_path() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap();
+    let home = std::env::home_dir().unwrap();
+    std::env::join_paths(std::env::split_paths(&path).filter(|dir| !dir.starts_with(&home)))
+        .unwrap()
 }
 
 /// `name` is this user's session token from now on.

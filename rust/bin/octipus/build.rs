@@ -126,7 +126,8 @@ fn main() {
 
 /// Build `bundle` into the cache unless there, then link it to `out`.
 fn stage(cached: &Path, out: &Path, bundle: &Bundle, target: &str) {
-    if !cached.is_file() {
+    // Empty: emptied by a build before `write` unlinked its target.
+    if !fs::metadata(cached).is_ok_and(|m| m.len() > 0) {
         build_bundle(cached, bundle, target);
     }
     if fs::hard_link(cached, out).is_err() {
@@ -316,6 +317,9 @@ fn mkdir(dir: &Path) {
 }
 
 fn write(path: &Path, bytes: &[u8]) {
+    // A bundle in `OUT_DIR` is a hard link to the cache (`stage`): writing
+    // through it would change the cached file too.
+    let _ = fs::remove_file(path);
     if let Err(err) = fs::write(path, bytes) {
         fail(&format!("cannot write {}: {err}", path.display()));
     }

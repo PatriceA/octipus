@@ -105,6 +105,17 @@ impl Sandbox {
             .replace(self.home().to_str().unwrap(), "<home>")
             .replace(api, "<api>")
             .replace(web, "<web>");
+        // `status` looks at the fixed ports of these two, and a developer's
+        // computer may run them.
+        let masked = [("Ollama: ", "11434"), ("LiteLLM:", "4000")].iter().fold(
+            masked,
+            |text, (name, port)| {
+                text.replace(
+                    &format!("\u{1b}[0;32m✓\u{1b}[0m {name}    reachable (port {port})"),
+                    &format!("\u{1b}[1;33m!\u{1b}[0m {name}    not reachable (optional)"),
+                )
+            },
+        );
         json!({ "code": o.status.code(), "stdout": masked })
     }
 }
