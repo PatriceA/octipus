@@ -29,6 +29,7 @@ import { Portal } from '@/components/ui/portal';
 import { describePlanLoops, type PlanLoopInfo, reorderStages } from '../../../src/shared/pipeline-validation';
 import { api } from '@/lib/api';
 import { WORKER_ROLES } from '@/lib/types/models';
+import { useWorkspaceId } from '@/lib/workspace-context';
 import { PipelineRun } from './pipeline-run';
 
 interface PipelineStep {
@@ -327,8 +328,9 @@ function TemplateEditor({
     queryKey: ['roles-config'],
     queryFn: () => api.get<{ roles: Array<{ role: string; lane: string }> }>('/roles'),
   });
+  const workspaceId = useWorkspaceId();
   const { data: skillsData } = useQuery({
-    queryKey: ['skills'],
+    queryKey: ['skills', 'usable', workspaceId],
     queryFn: () => api.get<{ skills: SkillOption[] }>('/skills'),
   });
   const skillOptions = skillsData?.skills ?? [];

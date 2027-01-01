@@ -1,7 +1,7 @@
 # Workspaces as projects (2026-12)
 
 Date: 2026-12-23
-Status: phases 0, 1, 1b, 2, 3a, 3b and 3d, M1 and M2 built, the rest proposed. Checked by reading the code at `906f86c`; no
+Status: phases 0, 1, 1b, 2, 3a, 3b, 3c and 3d, M1 and M2 built, the rest proposed. Checked by reading the code at `906f86c`; no
 tests or app runs were done for this plan.
 
 ## Goal
@@ -42,7 +42,7 @@ folder.
 |---|---|---|
 | Home | Project home (`web/components/dashboard/project-home.tsx`), fed by `GET /api/companion/threads` | – |
 | Threads | Goals, session links, queued actions (`routes/companion.rs`, `companion_dispatch.rs`) | A goal needs an outcome and criteria, and completes only with passed verification evidence |
-| Setup | Repo registry, Companion standing instructions, workspace instructions, a repo list and model settings per workspace | Skills for one workspace |
+| Setup | Repo registry, Companion standing instructions, workspace instructions, a repo list, model settings and skills per workspace | – |
 | Parallel work | Worktrees for lanes and swarm children (`octipus-agent/src/swarm/worktree.rs`), checkout claims | A worktree per session |
 | Schedules | `hooks.workspace_id` column | The create route never fills it; scheduled sessions use the default workspace |
 | Switching | Web picker in the header (`web/components/workspace-picker.tsx`) | A count of what needs you elsewhere, a shortcut, and links that open the right workspace |
@@ -304,7 +304,7 @@ instead of turning it into entries of every workspace.
 Built as described in [the API reference](../API.md#deleting-a-workspace). Every new
 table needs a decision in
 `rust/crates/octipus-api/src/routes/workspace_deletion/purge.rs`; a test fails until
-it has one. Skills of a workspace (3c) must be added there.
+it has one.
 
 **Done when** an agent in workspace B cannot list or read a note of A, a deleted
 workspace leaves no row, file or index entry of its own, everything of other
@@ -335,6 +335,12 @@ child uses the workspace's executor, a failed primary uses its backup, and an
 empty workspace behaves as today.
 
 ## Phase 3c: skills for one workspace
+
+Status: built. See [Skills of one workspace](../skill-selection.md#skills-of-one-workspace).
+Unlike planned, a skill's place is changed on its expanded card, not in the edit
+dialog, because a change there would lock the skill against learned patches. Agents
+cannot change it. Skills set to Always had to reach the agents of a conversation
+first; they do now.
 
 Today a skill belongs to a user and is offered in every workspace. A team's merge
 request process should apply at work and not in private repositories.
@@ -607,7 +613,7 @@ stored per server and account so both can exist together.
 | 3d Keep workspaces apart: deleting (built) | 3a | L |
 | 3b Model settings (built) | 3a | M |
 | 6a Project connections and proposed changes | 3b | L |
-| 3c Skills for one workspace | 3a | M |
+| 3c Skills for one workspace (built) | 3a | M |
 | 4 Worktree per thread | 0, 2, 3a | L |
 | 5a Schedules | 0, 2 | S |
 | 5b Pull requests | 4 | L |

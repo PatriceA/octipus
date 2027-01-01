@@ -83,7 +83,7 @@ fn skill_json() -> String {
            'description', s.description, 'content', s.content, 'principles', s.principles,
            'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns,
            'frameworks', s.frameworks, 'isSystem', s.is_system, 'userId', s.user_id,
-           'orgId', s.org_id, 'triggers', s.triggers,
+           'orgId', s.org_id, 'workspaceId', s.workspace_id, 'triggers', s.triggers,
            'descriptionEmbedding', (s.description_embedding::text)::json,
            'descriptionHash', s.description_hash, 'alwaysInject', s.always_inject,
            'lastUsedAt', {}, 'usageCount', s.usage_count, 'archivedAt', {},
@@ -348,16 +348,20 @@ pub(crate) async fn remove_member(
         return Ok(r);
     }
     let db = state.db()?;
-    let removed =
-        sqlx::query("DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid")
-            .bind(&org)
-            .bind(&user)
-            .execute(db)
-            .await?
-            .rows_affected();
-    if removed == 0 {
+    let mut tx = db.begin().await?;
+    let removed: Option<String> = sqlx::query_scalar(
+        "DELETE FROM org_members WHERE org_id = $1::uuid AND user_id = $2::uuid
+         RETURNING user_id::text",
+    )
+    .bind(&org)
+    .bind(&user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(left) = removed else {
         return Ok(error(StatusCode::NOT_FOUND, "Membership not found"));
-    }
+    };
+    crate::selected_skills::left_org(&mut tx, &org, &left).await?;
+    tx.commit().await?;
     audit(
         db,
         admin_id(&principal),
@@ -396,14 +400,27 @@ const SKILLS: Shared = Shared {
     cast: "",
 };
 
-/// Set (`Some(org)`) or clear the org of one row; its view when it exists.
+/// Set (`Some(org)`) or clear the org of one row; its view when it exists. Who
+/// no longer has a skill by it loses their choices of it.
 async fn set_org(
     db: &PgPool,
     r: &Shared,
     id: &str,
     org: Option<&str>,
 ) -> Result<Option<String>, Failure> {
-    Ok(sqlx::query_scalar(AssertSqlSafe(format!(
+    let mut tx = db.begin().await?;
+    let had: Option<crate::selected_skills::Had> = if r.table == SKILLS.table {
+        sqlx::query_as(
+            "SELECT id, name, user_id::text AS owner, org_id::text AS org FROM skills
+              WHERE id = $1 FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+    let view: Option<String> = sqlx::query_scalar(AssertSqlSafe(format!(
         "UPDATE {} AS {} SET org_id = $2::uuid WHERE {}.id = $1{} RETURNING {}",
         r.table,
         r.alias,
@@ -413,8 +430,16 @@ async fn set_org(
     )))
     .bind(id)
     .bind(org)
-    .fetch_optional(db)
-    .await?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(view) = view else {
+        return Ok(None);
+    };
+    if let Some(had) = had {
+        crate::selected_skills::drop_lost(&mut tx, &[had], None, None).await?;
+    }
+    tx.commit().await?;
+    Ok(Some(view))
 }
 
 async fn assign(
@@ -477,6 +502,22 @@ pub(crate) async fn add_skill(
     Path(org): Path<String>,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
+    let b = body(&bytes)?;
+    let id = string(&b, "skillId", 0, usize::MAX, true)?.unwrap_or_default();
+    if let Some(reply) = denied(&principal) {
+        return Ok(reply);
+    }
+    let of_workspace: Option<bool> =
+        sqlx::query_scalar("SELECT workspace_id IS NOT NULL FROM skills WHERE id = $1")
+            .bind(id)
+            .fetch_optional(state.db()?)
+            .await?;
+    if of_workspace == Some(true) {
+        return Ok(error(
+            StatusCode::CONFLICT,
+            "This skill applies to one workspace. Make it apply to every workspace before sharing it.",
+        ));
+    }
     assign(&state, &principal, &SKILLS, "skillId", &org, &bytes).await
 }
 

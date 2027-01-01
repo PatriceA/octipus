@@ -14,6 +14,8 @@
 export interface SkillProposalView {
   id: string;
   userId: string;
+  /** Where its skill will apply; null: in every workspace. */
+  workspaceId: string | null;
   fingerprint: string;
   name: string;
   /** For a patch: the reviewer's reason. */
@@ -50,6 +52,12 @@ export interface SkillProposalView {
   currentContent?: string | null;
   /** Patches only: the content changed since the patch was made; approval will be refused. */
   stale?: boolean;
+}
+
+/** `GET /api/skills/proposals`. */
+export interface ProposalList {
+  proposals: SkillProposalView[];
+  candidateCount: number;
 }
 
 /**

@@ -57141,6 +57141,17 @@
     "/api/skills": {
       "get": {
         "operationId": "get /api/skills",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
+          }
+        ],
         "responses": {
           "401": {
             "content": {
@@ -57223,6 +57234,18 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "workspaceId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The workspace the skill applies to; null or absent: every workspace"
                   }
                 },
                 "required": [
@@ -57303,6 +57326,15 @@
               "minLength": 1,
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -57773,6 +57805,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -57842,6 +57883,15 @@
               "const": "candidates",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -58046,6 +58096,18 @@
                   },
                   "systemPrompt": {
                     "type": "string"
+                  },
+                  "workspaceId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Where the skill applies; absent: as proposed, null: every workspace"
                   }
                 },
                 "type": "object"
@@ -58380,6 +58442,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -58457,6 +58528,17 @@
       },
       "post": {
         "operationId": "post /api/skills/topics",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -58860,6 +58942,15 @@
               "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -58918,6 +59009,17 @@
       },
       "patch": {
         "operationId": "patch /api/skills/usage",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -58947,6 +59049,11 @@
                     "maxLength": 512,
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "workspaceId": {
+                    "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                    "type": "string",
+                    "description": "Always or Automatic for the chats of this workspace; with sessionId, a chat of it whose own choice goes too"
                   }
                 },
                 "required": [
@@ -59025,6 +59132,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -59110,6 +59226,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {
@@ -59176,6 +59301,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "requestBody": {
@@ -59218,6 +59352,18 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "workspaceId": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Moves an own skill to one workspace; null: to every workspace"
                   }
                 },
                 "type": "object"
@@ -59300,6 +59446,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "allWorkspaces",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "true: of every workspace, not only of the selected one"
           }
         ],
         "responses": {

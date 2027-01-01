@@ -1891,7 +1891,9 @@ export default function ChatPage() {
           updateSessionState(sessionId, prev => ({
             ...prev,
             messages: prev.messages.some(m => m.id === update.messageId) ? prev.messages : [...prev.messages, {
-              id: update.messageId, role: 'assistant', content: update.message, activityOnly: true,
+              id: update.messageId, content: update.message,
+              // A line of Octipus itself, not a report of the agent.
+              ...(update.role === 'system' ? { role: 'system' as const } : { role: 'assistant' as const, activityOnly: true }),
               timestamp: new Date(update.createdAt),
             }],
           }));

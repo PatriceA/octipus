@@ -38,6 +38,16 @@ labels reflect blast radius, not contract guarantees.
   entry is still the same. A call without an answer is marked as unclear and never
   repeated by itself. The space's new page Changes shows what waits and the log. See
   [Proposed changes](docs/PROJECT-CONNECTIONS.md#proposed-changes).
+- **Skills for one workspace.** A skill of your own can apply to one of your
+  workspaces, as a memory can. Chats, agents, pipelines and routines of other
+  workspaces do not see or run it. **Always** can be set for one workspace too, so a
+  shipped or shared skill can be on in one place only. A skill learned from work in a
+  workspace is suggested for that workspace, and you can let it apply everywhere. The
+  Skills page shows and changes where each skill applies; the project home links to
+  the skills used there. Deleting a workspace deletes its skills. Existing skills
+  apply to all workspaces as before, and `GET /api/skills` lists the skills of the
+  selected workspace unless `allWorkspaces=true` is asked for. See
+  [Skills of one workspace](docs/skill-selection.md#skills-of-one-workspace).
 
 ### Changed
 
@@ -146,6 +156,25 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **Selected skills.** A skill set to Always or This session, and the skills a
+  pipeline step requires, are loaded in full again into the agents of a
+  conversation: the chat, its children, workers, routines and pipeline steps.
+  Each of these agents gets the whole text of every such skill, which uses more
+  tokens than before: set what you do not need everywhere to Automatic, or to
+  Always in one workspace. A step whose skill is gone fails with the name of the
+  skill.
+- **A selected skill that goes.** When a skill is deleted or no longer shared with
+  you, your choices of it are removed and a notification names it. A selected skill
+  that is missing for a while, such as a mounted one, no longer stops the chat, routine
+  or channel: it goes on without the skill, the chat says so and you get one
+  notification. Choices left over from skills you lost earlier are removed. See
+  [Selecting skills](docs/skill-selection.md#when-a-selected-skill-goes).
+- **Selecting text in a note.** The reading view was drawn anew on every small
+  change of the page, which could undo your selection before you made a to-do of it.
+- **Choosing how a skill is used.** Automatic, Always and This session count once you
+  press **Save**. Passing through the list with the keyboard saved each one before.
+- **Skill suggestions.** Going from the skills page to its suggestions and back
+  no longer shows an empty list or no count until the server has answered.
 - **Pictures of web pages leave your tabs alone.** On an install without Chromium,
   the `visual` tools loaded the page in the tab you had in front. They now open a tab
   of its own and close it afterwards, also when no picture could be taken. You stay

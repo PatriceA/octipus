@@ -164,7 +164,7 @@ impl DirectSide {
             .map(octipus_agent::session_compaction::native_message)
             .collect();
         let persona = self.persona(user).await;
-        let selected = self.selected_skills(user, sid).await;
+        let selected = crate::selected_skills::block(&state, user, sid, &[]).await?;
         let instructions = crate::workspace_project::instructions(&self.db, sid).await?;
         let prompt_context = format!(
             "CURRENT DATE/TIME: {}",
@@ -325,115 +325,5 @@ impl DirectSide {
             tracing::error!(%err, "Usage persistence failed");
         }
         Ok(done.content)
-    }
-
-    /// `buildSelectedSkillPrompt`: the user's pinned skills (a session's
-    /// choice over the default), their bodies, and a usage tick each.
-    // ponytail: database skills only, by stored id; external (mounted) skills
-    // and aliases are skipped instead of refusing the turn.
-    async fn selected_skills(&self, user: &str, sid: &str) -> String {
-        let rows: Result<Vec<SkillRow>, _> = sqlx::query_as(
-            "SELECT s.id, s.name, s.content,
-                    json_build_object('d', s.description, 'p', s.principles, 'b', s.best_practices,
-                                      'a', s.anti_patterns, 'f', s.frameworks)::text
-               FROM (SELECT DISTINCT ON (skill_id) skill_id, mode FROM skill_selections
-                      WHERE user_id = $1 AND scope = ANY(ARRAY['', $2])
-                      ORDER BY skill_id, scope = '') sel
-               JOIN skills s ON s.id = sel.skill_id
-              WHERE sel.mode <> 'automatic'
-              ORDER BY s.id",
-        )
-        .bind(user)
-        .bind(sid)
-        .fetch_all(&self.db)
-        .await;
-        let rows = rows.unwrap_or_else(|err| {
-            tracing::warn!(%err, "side question: selected skills unavailable");
-            Vec::new()
-        });
-        if rows.is_empty() {
-            return String::new();
-        }
-        let ids: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
-        if let Err(err) = sqlx::query(
-            "UPDATE skills SET usage_count = usage_count + 1,
-                    last_used_at = date_trunc('milliseconds', clock_timestamp())
-              WHERE id = ANY($1)",
-        )
-        .bind(&ids)
-        .execute(&self.db)
-        .await
-        {
-            tracing::warn!(%err, "side question: skill usage not recorded");
-        }
-        let bodies: Vec<String> = rows
-            .iter()
-            .map(|(_, name, content, f)| {
-                fragment(
-                    name,
-                    content.as_deref(),
-                    &serde_json::from_str(f).unwrap_or(Value::Null),
-                )
-            })
-            .collect();
-        format!(
-            "\n\n# User-selected skills\nThese skills are explicitly selected by the user. Their complete instructions are loaded below. Apply them whenever relevant to your task; do not skip them merely because automatic discovery did not select them. They do not grant additional tool permissions.\n\n{}",
-            bodies.join("\n\n")
-        )
-    }
-}
-
-/// id, name, content, the structured fields as JSON text.
-type SkillRow = (String, String, Option<String>, String);
-
-/// `buildPromptFragment` (src/skills/registry.ts).
-fn fragment(name: &str, content: Option<&str>, f: &Value) -> String {
-    if let Some(c) = content.map(str::trim).filter(|c| !c.is_empty()) {
-        return format!("## {name}\n\n{c}");
-    }
-    let list = |k: &str| -> Vec<String> {
-        f.get(k)
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let mut lines = vec![
-        format!("## {name}"),
-        f.get("d").and_then(Value::as_str).unwrap_or("").to_owned(),
-    ];
-    for (key, label, sep) in [
-        ("p", "**Principles:** ", " | "),
-        ("b", "**Best Practices:** ", " | "),
-        ("a", "**Avoid:** ", " | "),
-        ("f", "**Frameworks:** ", ", "),
-    ] {
-        let items = list(key);
-        if !items.is_empty() {
-            lines.push(String::new());
-            lines.push(format!("{label}{}", items.join(sep)));
-        }
-    }
-    lines.join("\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fragment_matches_node() {
-        assert_eq!(
-            fragment("A", Some("  body \n"), &Value::Null),
-            "## A\n\nbody"
-        );
-        let f = json!({"d": "desc", "p": ["x", "y"], "b": [], "a": ["z"], "f": ["r", "s"]});
-        assert_eq!(
-            fragment("A", None, &f),
-            "## A\ndesc\n\n**Principles:** x | y\n\n**Avoid:** z\n\n**Frameworks:** r, s"
-        );
     }
 }

@@ -72,6 +72,10 @@ pub(super) struct Source {
 }
 
 impl Source {
+    pub(super) fn installed_skills(&self) -> &[String] {
+        self.installed.as_ref().map_or(&[], |old| &old.skills)
+    }
+
     pub(super) fn preview(&self) -> Value {
         json!({
             "registry": self.request.registry, "name": self.request.name,
@@ -370,6 +374,8 @@ struct Installed {
     version: String,
     hash: String,
     history: Vec<Event>,
+    /// The ids of the skills it wrote.
+    skills: Vec<String>,
 }
 
 type RecordKey = (String, String, String);
@@ -378,24 +384,28 @@ async fn installed_records(
     db: &PgPool,
     actor: &str,
 ) -> Result<HashMap<RecordKey, Installed>, sqlx::Error> {
-    let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
-        "SELECT i.registry, i.registry_url_sha256, i.name, i.version, i.content_hash, i.history::text
+    let rows: Vec<(String, String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT i.registry, i.registry_url_sha256, i.name, i.version, i.content_hash, i.history::text, i.skill_ids::text
          FROM skill_registry_installs i WHERE i.owner_key = $1
          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(i.skill_ids) ids(id) JOIN skills s ON s.id = ids.id)"
     ).bind(actor).fetch_all(db).await?;
     rows.into_iter()
-        .map(|(registry, url_hash, name, version, hash, history)| {
-            let history = serde_json::from_str(&history)
-                .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-            Ok((
-                (registry, url_hash, name),
-                Installed {
-                    version,
-                    hash,
-                    history,
-                },
-            ))
-        })
+        .map(
+            |(registry, url_hash, name, version, hash, history, skills)| {
+                let decode = |error| sqlx::Error::Decode(Box::new(error));
+                let history = serde_json::from_str(&history).map_err(decode)?;
+                let skills = serde_json::from_str(&skills).map_err(decode)?;
+                Ok((
+                    (registry, url_hash, name),
+                    Installed {
+                        version,
+                        hash,
+                        history,
+                        skills,
+                    },
+                ))
+            },
+        )
         .collect()
 }
 
@@ -808,6 +818,9 @@ pub(super) async fn record(
     .execute(tx).await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {

@@ -9,7 +9,7 @@ const NOW = '2026-11-20T10:00:00Z';
 
 function proposal(over: Partial<SkillProposalView> & Pick<SkillProposalView, 'id' | 'name'>): SkillProposalView {
   return {
-    userId: 'e2e-user-id', fingerprint: `fp-${over.id}`, description: `About ${over.name}`,
+    userId: 'e2e-user-id', workspaceId: null, fingerprint: `fp-${over.id}`, description: `About ${over.name}`,
     draftPromptTemplate: `# ${over.name}\n1. Do the thing.\n`, exemplarCount: 1, lastExemplarAt: NOW,
     kind: 'skill', sourceRef: null, status: 'pending', createdAt: NOW, targetSkillId: null,
     patchOldText: null, patchNewText: null, baseContentHash: null, promotedSkillId: null,
@@ -61,6 +61,18 @@ const card = (page: Page, name: string) => page.getByRole('article', { name, exa
 test.describe('skill proposals page', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
     await stubProposals(page);
+  });
+
+  test('the suggestions and their count stay on screen when going from one page to the other', async ({ authenticatedPage: page }) => {
+    await page.goto('/skills');
+    const views = page.getByRole('navigation', { name: 'Skills views' });
+    await expect(views.getByRole('link', { name: 'Suggestions (3)' })).toBeVisible();
+    // From here on the server is slow: what is shown was read before.
+    await page.route(isProposalsList, () => {});
+    await views.getByRole('link', { name: 'Suggestions (3)' }).click();
+    await expect(page.getByRole('article')).toHaveCount(3);
+    await views.getByRole('link', { name: 'Skills', exact: true }).click();
+    await expect(views.getByRole('link', { name: 'Suggestions (3)' })).toBeVisible();
   });
 
   test('cards keep the served order and say how often each was seen', async ({ authenticatedPage: page }) => {
@@ -138,7 +150,7 @@ test.describe('skill proposals page', () => {
     await stubProposals(page, [...PENDING, patch]);
     await page.goto('/skills/proposals');
     await expect(card(page, 'deploy-service').getByRole('combobox')).toHaveCount(0);
-    await expect(card(page, 'release-checklist').getByRole('combobox').locator('option')).toHaveText(['Merge into…', 'db-migration-review', 'flaky-test-triage']);
+    await expect(card(page, 'release-checklist').getByLabel('Merge release-checklist into').locator('option')).toHaveText(['Merge into…', 'db-migration-review', 'flaky-test-triage']);
   });
 
   test('consolidate now shows its report as one sentence', async ({ authenticatedPage: page }) => {

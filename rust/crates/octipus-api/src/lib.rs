@@ -80,6 +80,7 @@ mod schedule_guard;
 mod schedule_watch;
 mod secret_refs;
 mod secret_requests;
+mod selected_skills;
 mod self_changes;
 pub mod session_settle;
 mod settings_registry;

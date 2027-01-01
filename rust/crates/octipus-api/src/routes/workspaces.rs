@@ -42,7 +42,7 @@ const ROW_JSON: &str = r#"json_build_object(
 /// (src/db/workspace-tables.ts), their owner column and its SQL type (some
 /// older tables keep the user id as `text`), in that order. `vault` is
 /// re-encrypted for the recipient instead of a plain update.
-const MOVE_TABLES: [(&str, &str, &str); 25] = [
+const MOVE_TABLES: [(&str, &str, &str); 27] = [
     ("agent_events", "user_id", "text"),
     ("agents", "user_id", "text"),
     ("background_jobs", "user_id", "uuid"),
@@ -61,6 +61,8 @@ const MOVE_TABLES: [(&str, &str, &str); 25] = [
     ("records", "user_id", "uuid"),
     ("record_types", "user_id", "uuid"),
     ("sessions", "user_id", "uuid"),
+    ("skills", "user_id", "uuid"),
+    ("skill_proposals", "user_id", "uuid"),
     ("swarm_nodes", "user_id", "text"),
     ("task_state", "user_id", "uuid"),
     ("tasks", "user_id", "uuid"),
@@ -619,6 +621,14 @@ pub(crate) async fn transfer(
         .execute(&mut *tx)
         .await?;
     }
+    // Which skills were on is the choice of the person who leaves.
+    sqlx::query(
+        "DELETE FROM skill_selections WHERE workspace_id = $1::uuid
+            OR skill_id IN (SELECT id FROM skills WHERE workspace_id = $1::uuid)",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
     retire_companion(&mut tx, &id, actor).await?;
     crate::workspace_project::forget(&mut tx, &id).await?;
 

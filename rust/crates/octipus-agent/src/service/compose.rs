@@ -376,6 +376,7 @@ fn split_base_prompt(text: &str, role_label: &str) -> Vec<PromptPart> {
 /// The owner's own text, sent as it was written.
 const INSTRUCTIONS_LABEL: &str = "Workspace instructions";
 const REPOSITORIES_LABEL: &str = "Workspace repositories";
+const SELECTED_SKILLS_LABEL: &str = "Selected skills";
 
 /// `BUILDER_LABELS`: inspector category and label of a builder block.
 fn builder_label(label: &str) -> Option<(&'static str, &'static str)> {
@@ -393,6 +394,7 @@ fn builder_label(label: &str) -> Option<(&'static str, &'static str)> {
         "inline-ui" => ("role", "Interactive answers"),
         "dropped-tool-groups" => ("tools", "Tool groups left out this turn"),
         "learned-skills" => ("skills", "Learned skills"),
+        "selected-skills" => ("skills", SELECTED_SKILLS_LABEL),
         "turn-context" => ("turn", "Turn context"),
         _ => return None,
     })
@@ -927,6 +929,8 @@ pub struct ComposeInput<'a> {
     pub workspace_instructions: &'a str,
     /// The workspace's repositories, for the Companion supervisor only.
     pub workspace_repositories: &'a str,
+    /// The full text of the skills the user switched on; empty without any.
+    pub selected_skills: &'a str,
     /// The session is the Companion supervisor's, at this autonomy level: its
     /// root prompt is the controller's, not the role's.
     pub companion_autonomy: Option<&'a str>,
@@ -1129,6 +1133,12 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     );
     prompt.add(
         Tier::Session,
+        "selected-skills",
+        input.selected_skills,
+        false,
+    );
+    prompt.add(
+        Tier::Session,
         "workspace-listing",
         &workspace_listing(input.workspace_root),
         true,
@@ -1166,7 +1176,13 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     let parts = categorize(prompt.blocks(), &role_label, replayed, &tags)
         .into_iter()
         .map(|p| {
-            if [INSTRUCTIONS_LABEL, REPOSITORIES_LABEL].contains(&p.label.as_str()) {
+            if [
+                INSTRUCTIONS_LABEL,
+                REPOSITORIES_LABEL,
+                SELECTED_SKILLS_LABEL,
+            ]
+            .contains(&p.label.as_str())
+            {
                 return p;
             }
             PromptPart {
@@ -1175,7 +1191,11 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             }
         })
         .collect();
-    let owners = ["workspace-instructions", "workspace-repositories"];
+    let owners = [
+        "workspace-instructions",
+        "workspace-repositories",
+        "selected-skills",
+    ];
     for p in prompt
         .parts
         .iter_mut()
@@ -1526,6 +1546,8 @@ pub struct TurnSetup<M> {
     pub workspace_instructions: String,
     /// [`ComposeInput::workspace_repositories`].
     pub workspace_repositories: String,
+    /// [`ComposeInput::selected_skills`].
+    pub selected_skills: String,
     /// [`ComposeInput::companion_autonomy`].
     pub companion_autonomy: Option<String>,
     /// [`ComposeInput::companion_tools`].
@@ -1661,6 +1683,7 @@ impl<M: Send + 'static> ComposingFactory<M> {
                 plugin_sections: Vec::new(),
                 workspace_instructions: String::new(),
                 workspace_repositories: String::new(),
+                selected_skills: String::new(),
                 companion_autonomy: None,
                 companion_tools: None,
                 executor: None,
@@ -1715,6 +1738,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             plugin_sections,
             workspace_instructions,
             workspace_repositories,
+            selected_skills,
             companion_autonomy,
             companion_tools,
             executor,
@@ -1745,6 +1769,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             plugin_sections: &plugin_sections,
             workspace_instructions: &workspace_instructions,
             workspace_repositories: &workspace_repositories,
+            selected_skills: &selected_skills,
             companion_autonomy: companion_autonomy.as_deref(),
             companion_tools: companion_tools.as_ref(),
             now: Utc::now(),

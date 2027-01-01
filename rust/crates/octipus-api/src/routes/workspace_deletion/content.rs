@@ -61,6 +61,11 @@ fn all() -> Vec<Counted> {
         stamped("tasks", "tasks x WHERE x.workspace_id = $1::uuid", UPDATED),
         counted("taskLists", "task_lists x WHERE x.workspace_id = $1::uuid"),
         stamped("memoryFacts", "memories x WHERE x.workspace_id = $1::uuid", UPDATED),
+        stamped("skills", "skills x WHERE x.workspace_id = $1::uuid", UPDATED),
+        arriving(
+            "skillProposals",
+            "skill_proposals x WHERE x.workspace_id = $1::uuid AND x.status IN ('pending', 'candidate')",
+        ),
         stamped("artifacts", "artifacts x WHERE x.workspace_id = $1::uuid", UPDATED),
         stamped("schedules", SCHEDULES, UPDATED),
         stamped(
@@ -436,7 +441,8 @@ async fn stays(
                 EXISTS (SELECT 1 FROM agents a JOIN sessions s ON s.id = a.session_id
                      JOIN model_config m ON a.model IN (m.name, m.model_id)
                      WHERE s.workspace_id = $1::uuid AND m.provider = 'cli'),
-                EXISTS (SELECT 1 FROM skill_proposals WHERE user_id = $2::uuid)
+                EXISTS (SELECT 1 FROM skill_proposals
+                     WHERE user_id = $2::uuid AND workspace_id IS NULL)
                   OR EXISTS (SELECT 1 FROM profiles WHERE user_id::text = $2 AND facts::text NOT IN ('[]', '{}'))",
     )
     .bind(&t.id)

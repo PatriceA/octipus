@@ -104,12 +104,18 @@ test.describe('a note line made a to-do', () => {
     await reader.getByRole('button', { name: 'Make this line a to-do' }).click();
     await expect.poll(() => s.posts('/tasks/').at(-1)).toMatchObject({ title: 'Book the hotel', noteAnchor: expect.any(String) });
     await expect.poll(() => s.notes[0].body).toMatch(/- \[ \] Book the hotel \^todo-[a-z0-9]{8}/);
-    // Saved and read again: its chip names the new to-do (the view is drawn anew, so select after that).
+    // Saved and read again: its chip names the new to-do.
     await expect(reader.getByRole('button', { name: /To-do: Book the hotel/ })).toBeVisible();
     await expect(page.getByTestId('note-save-status')).toContainText('Saved');
     // A selection: a to-do titled by it, the note attached.
-    await reader.getByText('Ask the embassy about the visa rules.').selectText();
-    await page.getByRole('button', { name: 'Make a to-do', exact: true }).click();
+    const question = await reader.getByText('Ask the embassy about the visa rules.').elementHandle();
+    await question!.selectText();
+    const make = page.getByRole('button', { name: 'Make a to-do', exact: true });
+    await expect(make).toBeVisible();
+    // The offer drew the page again; what is selected is still there, and selected.
+    expect(await question!.evaluate(node => node.isConnected)).toBe(true);
+    expect(await page.evaluate(() => getSelection()?.toString())).toBe('Ask the embassy about the visa rules.');
+    await make.click();
     await expect.poll(() => s.posts('/tasks/').at(-1)).toEqual(expect.objectContaining({ title: 'Ask the embassy about the visa rules.', noteId: 'plan' }));
     expect(s.posts('/tasks/').at(-1)?.noteAnchor).toBeUndefined();
     // The chip opens its to-do.

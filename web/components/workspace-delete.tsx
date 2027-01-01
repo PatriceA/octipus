@@ -17,6 +17,8 @@ const DELETED: Record<string, [one: string, many: string]> = {
   tasks: ['to-do', 'to-dos'],
   taskLists: ['to-do list', 'to-do lists'],
   memoryFacts: ['remembered fact', 'remembered facts'],
+  skills: ['skill', 'skills'],
+  skillProposals: ['skill suggestion', 'skill suggestions'],
   artifacts: ['artifact', 'artifacts'],
   schedules: ['schedule', 'schedules'],
   pipelines: ['pipeline', 'pipelines'],

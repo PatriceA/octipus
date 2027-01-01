@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -182,28 +182,7 @@ function here(): string {
   return typeof window === 'undefined' ? '' : window.location.origin;
 }
 
-/**
- * Render a markdown string. `className` is applied to the wrapper so callers
- * can tune spacing/typography for their surface (e.g. a denser chat bubble vs
- * a roomier document preview).
- *
- * `untrusted`: the text comes from another install (a space hosted there).
- * Its images are never loaded — an external one would tell its server who
- * read it and when, one of this install's would be fetched with the
- * member's session — but shown as a link (external) or as text (here); its
- * links to this install render as text.
- */
-export function Markdown({
-  content,
-  className,
-  onWikilink,
-  onTag,
-  onOpenFile,
-  untrusted = false,
-  listing,
-  onToggleTask,
-  todos,
-}: {
+interface MarkdownProps {
   content: string;
   className?: string;
   /**
@@ -236,181 +215,220 @@ export function Markdown({
    * "make a to-do".
    */
   todos?: MarkdownTodos;
-}) {
+}
+
+/** What the parts of a drawn text take from its `Markdown`. */
+const Reader = createContext<Omit<MarkdownProps, 'content' | 'className'>>({});
+
+const MarkdownLink: NonNullable<Components['a']> = ({ href, children }) => {
+  const { onWikilink, onTag, onOpenFile, untrusted, listing } = useContext(Reader);
+  // In-app wikilink — open the note by slug.
+  if (onWikilink && href?.startsWith('wikilink:')) {
+    const slug = href.slice('wikilink:'.length);
+    return (
+      <button
+        type="button"
+        onClick={() => onWikilink(slug)}
+        className="text-primary underline decoration-dotted underline-offset-2 hover:opacity-80"
+      >
+        {children}
+      </button>
+    );
+  }
+  // Inline tag chip — filter by tag.
+  if (onTag && href?.startsWith('tag:')) {
+    const tag = href.slice('tag:'.length);
+    return (
+      <button
+        type="button"
+        onClick={() => onTag(tag)}
+        className="inline-flex items-center rounded bg-primary-container/40 px-1 text-[0.85em] text-primary hover:bg-primary-container/70"
+      >
+        {children}
+      </button>
+    );
+  }
+  if (listing) {
+    let https = false;
+    try {
+      https = !!href && new URL(href).protocol === 'https:';
+    } catch {
+      https = false;
+    }
+    if (!https) return <span>{children}</span>;
+    return <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="text-primary underline hover:opacity-80">{children}</a>;
+  }
+  const filePath = localFileLink(href, here());
+  if (untrusted && (filePath || !href || pointsHere(href, here()))) return <span>{children}</span>;
+  if (filePath && onOpenFile) return <LocalFileReference path={filePath} onOpen={onOpenFile}>{children}</LocalFileReference>;
+  const documentId = untrusted ? undefined : documentDownloadId(href, here());
+  if (documentId) return <DocumentDownload id={documentId}>{children}</DocumentDownload>;
+  return (
+    <a
+      href={href ?? '#'}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-primary underline hover:opacity-80"
+    >
+      {children}
+    </a>
+  );
+};
+
+const MarkdownImage: NonNullable<Components['img']> = ({ src, alt, title }) => {
+  const { untrusted, listing } = useContext(Reader);
+  if (typeof src !== 'string' || !src) return null;
+  if (listing) {
+    const proxied = listing.image(src);
+    if (!proxied) return <span className="text-on-surface-variant">[image{alt ? `: ${alt}` : ''}]</span>;
+    return <AuthedImage src={proxied} alt={alt} title={title} />;
+  }
+  if (untrusted) {
+    const { label, href } = remoteImage(src, alt, here());
+    if (!href) return <span className="text-on-surface-variant">{label}</span>;
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" className="text-primary underline hover:opacity-80">
+        {label}
+      </a>
+    );
+  }
+  return <AuthedImage src={src} alt={alt} title={title} />;
+};
+
+const MarkdownItem: NonNullable<Components['li']> = ({ children, className: itemClass, node }) => {
+  const { todos } = useContext(Reader);
+  if (!itemClass?.includes('task-list-item')) return <li>{children}</li>;
+  const offset = node?.position?.start.offset ?? null;
+  const anchor = typeof node?.properties?.dataTodoAnchor === 'string' ? node.properties.dataTodoAnchor : null;
+  return (
+    <li className={cn('list-none', todos && 'md-task-item')}>
+      <TaskOffset.Provider value={offset}>{children}</TaskOffset.Provider>
+      {todos && <TodoMark anchor={anchor} offset={offset} todos={todos} />}
+    </li>
+  );
+};
+
+const MarkdownInput: NonNullable<Components['input']> = ({ type, checked }) => {
+  const { onToggleTask } = useContext(Reader);
+  if (type !== 'checkbox') return null;
+  return <TaskCheckbox checked={!!checked} onToggle={onToggleTask} />;
+};
+
+// One set for good. Made anew, React would replace every paragraph's DOM node
+// on each render, and a text the reader is selecting would be selected no more.
+const COMPONENTS: Components = {
+  code({ inline, className: codeClassName, children, ...props }: {
+    inline?: boolean;
+    className?: string;
+    children?: React.ReactNode;
+  } & React.HTMLAttributes<HTMLElement>) {
+    const text = String(children ?? '').replace(/\n$/, '');
+    // Heuristic — if the model wraps a short single-line token
+    // (command, container name, file path) in a fenced block
+    // without specifying a language, render it as inline code so
+    // prose keeps flowing. Multi-line content, language-tagged
+    // blocks, and anything over ~80 chars still go through the
+    // full CodeBlock (with copy button).
+    const match = /language-(\w+)/.exec(codeClassName || '');
+    const looksLikeAccidentalFence =
+      !inline &&
+      !match &&
+      !text.includes('\n') &&
+      text.length > 0 &&
+      text.length <= 80;
+    if (inline || looksLikeAccidentalFence) {
+      return (
+        <code
+          className="bg-surface-container-highest px-1 py-0.5 rounded font-mono text-sm"
+          {...props}
+        >
+          {text}
+        </code>
+      );
+    }
+    return <CodeBlock language={match?.[1] || 'text'} code={text} />;
+  },
+  p({ children }) {
+    return <p className="whitespace-pre-wrap">{children}</p>;
+  },
+  h1({ children }) {
+    return <h1 className="text-lg font-semibold mt-3 mb-1">{children}</h1>;
+  },
+  h2({ children }) {
+    return <h2 className="text-base font-semibold mt-3 mb-1">{children}</h2>;
+  },
+  h3({ children }) {
+    return <h3 className="text-sm font-semibold mt-2 mb-1">{children}</h3>;
+  },
+  blockquote({ children }) {
+    return (
+      <blockquote className="border-l-2 border-outline-variant/40 pl-3 text-on-surface-variant italic">
+        {children}
+      </blockquote>
+    );
+  },
+  // GFM tables — overflow-x so wide tables scroll instead of bleeding
+  // out of the container. The container caps width via the parent.
+  table({ children }) {
+    return (
+      <div className="overflow-x-auto my-2">
+        <table className="border-collapse text-sm">{children}</table>
+      </div>
+    );
+  },
+  thead({ children }) {
+    return <thead className="bg-surface-container-high">{children}</thead>;
+  },
+  th({ children }) {
+    return (
+      <th className="border border-outline-variant/20 px-2 py-1 text-left font-semibold">
+        {children}
+      </th>
+    );
+  },
+  td({ children }) {
+    return <td className="border border-outline-variant/20 px-2 py-1 align-top">{children}</td>;
+  },
+  a: MarkdownLink,
+  img: MarkdownImage,
+  ul({ children, className: listClass }) {
+    // A task list draws checkboxes, not bullets.
+    if (listClass?.includes('contains-task-list')) return <ul className="pl-1 space-y-0.5">{children}</ul>;
+    return <ul className="list-disc pl-5 space-y-0.5">{children}</ul>;
+  },
+  li: MarkdownItem,
+  input: MarkdownInput,
+  ol({ children }) {
+    return <ol className="list-decimal pl-5 space-y-0.5">{children}</ol>;
+  },
+};
+
+/**
+ * Render a markdown string. `className` is applied to the wrapper so callers
+ * can tune spacing/typography for their surface (e.g. a denser chat bubble vs
+ * a roomier document preview).
+ *
+ * `untrusted`: the text comes from another install (a space hosted there).
+ * Its images are never loaded — an external one would tell its server who
+ * read it and when, one of this install's would be fetched with the
+ * member's session — but shown as a link (external) or as text (here); its
+ * links to this install render as text.
+ */
+export function Markdown({
+  content,
+  className,
+  onWikilink,
+  onTag,
+  onOpenFile,
+  untrusted = false,
+  listing,
+  onToggleTask,
+  todos,
+}: MarkdownProps) {
   const enableInline = !!(onWikilink || onTag);
-  // Component identity must survive polling and streaming renders. Defining
-  // these functions anew made React replace every paragraph/code DOM node,
-  // collapsing a user's multi-line selection while they were copying it.
-  const components = useMemo<Components>(() => ({
-          code({ inline, className: codeClassName, children, ...props }: {
-            inline?: boolean;
-            className?: string;
-            children?: React.ReactNode;
-          } & React.HTMLAttributes<HTMLElement>) {
-            const text = String(children ?? '').replace(/\n$/, '');
-            // Heuristic — if the model wraps a short single-line token
-            // (command, container name, file path) in a fenced block
-            // without specifying a language, render it as inline code so
-            // prose keeps flowing. Multi-line content, language-tagged
-            // blocks, and anything over ~80 chars still go through the
-            // full CodeBlock (with copy button).
-            const match = /language-(\w+)/.exec(codeClassName || '');
-            const looksLikeAccidentalFence =
-              !inline &&
-              !match &&
-              !text.includes('\n') &&
-              text.length > 0 &&
-              text.length <= 80;
-            if (inline || looksLikeAccidentalFence) {
-              return (
-                <code
-                  className="bg-surface-container-highest px-1 py-0.5 rounded font-mono text-sm"
-                  {...props}
-                >
-                  {text}
-                </code>
-              );
-            }
-            return <CodeBlock language={match?.[1] || 'text'} code={text} />;
-          },
-          p({ children }) {
-            return <p className="whitespace-pre-wrap">{children}</p>;
-          },
-          h1({ children }) {
-            return <h1 className="text-lg font-semibold mt-3 mb-1">{children}</h1>;
-          },
-          h2({ children }) {
-            return <h2 className="text-base font-semibold mt-3 mb-1">{children}</h2>;
-          },
-          h3({ children }) {
-            return <h3 className="text-sm font-semibold mt-2 mb-1">{children}</h3>;
-          },
-          blockquote({ children }) {
-            return (
-              <blockquote className="border-l-2 border-outline-variant/40 pl-3 text-on-surface-variant italic">
-                {children}
-              </blockquote>
-            );
-          },
-          // GFM tables — overflow-x so wide tables scroll instead of bleeding
-          // out of the container. The container caps width via the parent.
-          table({ children }) {
-            return (
-              <div className="overflow-x-auto my-2">
-                <table className="border-collapse text-sm">{children}</table>
-              </div>
-            );
-          },
-          thead({ children }) {
-            return <thead className="bg-surface-container-high">{children}</thead>;
-          },
-          th({ children }) {
-            return (
-              <th className="border border-outline-variant/20 px-2 py-1 text-left font-semibold">
-                {children}
-              </th>
-            );
-          },
-          td({ children }) {
-            return <td className="border border-outline-variant/20 px-2 py-1 align-top">{children}</td>;
-          },
-          a({ href, children }) {
-            // In-app wikilink — open the note by slug.
-            if (onWikilink && href?.startsWith('wikilink:')) {
-              const slug = href.slice('wikilink:'.length);
-              return (
-                <button
-                  type="button"
-                  onClick={() => onWikilink(slug)}
-                  className="text-primary underline decoration-dotted underline-offset-2 hover:opacity-80"
-                >
-                  {children}
-                </button>
-              );
-            }
-            // Inline tag chip — filter by tag.
-            if (onTag && href?.startsWith('tag:')) {
-              const tag = href.slice('tag:'.length);
-              return (
-                <button
-                  type="button"
-                  onClick={() => onTag(tag)}
-                  className="inline-flex items-center rounded bg-primary-container/40 px-1 text-[0.85em] text-primary hover:bg-primary-container/70"
-                >
-                  {children}
-                </button>
-              );
-            }
-            if (listing) {
-              let https = false;
-              try {
-                https = !!href && new URL(href).protocol === 'https:';
-              } catch {
-                https = false;
-              }
-              if (!https) return <span>{children}</span>;
-              return <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="text-primary underline hover:opacity-80">{children}</a>;
-            }
-            const filePath = localFileLink(href, here());
-            if (untrusted && (filePath || !href || pointsHere(href, here()))) return <span>{children}</span>;
-            if (filePath && onOpenFile) return <LocalFileReference path={filePath} onOpen={onOpenFile}>{children}</LocalFileReference>;
-            const documentId = untrusted ? undefined : documentDownloadId(href, here());
-            if (documentId) return <DocumentDownload id={documentId}>{children}</DocumentDownload>;
-            return (
-              <a
-                href={href ?? '#'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary underline hover:opacity-80"
-              >
-                {children}
-              </a>
-            );
-          },
-          img({ src, alt, title }) {
-            if (typeof src !== 'string' || !src) return null;
-            if (listing) {
-              const proxied = listing.image(src);
-              if (!proxied) return <span className="text-on-surface-variant">[image{alt ? `: ${alt}` : ''}]</span>;
-              return <AuthedImage src={proxied} alt={alt} title={title} />;
-            }
-            if (untrusted) {
-              const { label, href } = remoteImage(src, alt, here());
-              if (!href) return <span className="text-on-surface-variant">{label}</span>;
-              return (
-                <a href={href} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer" className="text-primary underline hover:opacity-80">
-                  {label}
-                </a>
-              );
-            }
-            return <AuthedImage src={src} alt={alt} title={title} />;
-          },
-          ul({ children, className: listClass }) {
-            // A task list draws checkboxes, not bullets.
-            if (listClass?.includes('contains-task-list')) return <ul className="pl-1 space-y-0.5">{children}</ul>;
-            return <ul className="list-disc pl-5 space-y-0.5">{children}</ul>;
-          },
-          li({ children, className: itemClass, node }) {
-            if (!itemClass?.includes('task-list-item')) return <li>{children}</li>;
-            const offset = node?.position?.start.offset ?? null;
-            const anchor = typeof node?.properties?.dataTodoAnchor === 'string' ? node.properties.dataTodoAnchor : null;
-            return (
-              <li className={cn('list-none', todos && 'md-task-item')}>
-                <TaskOffset.Provider value={offset}>{children}</TaskOffset.Provider>
-                {todos && <TodoMark anchor={anchor} offset={offset} todos={todos} />}
-              </li>
-            );
-          },
-          input({ type, checked }) {
-            if (type !== 'checkbox') return null;
-            return <TaskCheckbox checked={!!checked} onToggle={onToggleTask} />;
-          },
-          ol({ children }) {
-            return <ol className="list-decimal pl-5 space-y-0.5">{children}</ol>;
-          },
-  }), [onWikilink, onTag, onOpenFile, untrusted, listing, onToggleTask, todos]);
   return (
     <div className={cn('space-y-2 text-sm leading-relaxed', className)}>
+      <Reader.Provider value={{ onWikilink, onTag, onOpenFile, untrusted, listing, onToggleTask, todos }}>
       <TaskSource.Provider value={content}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, ...(enableInline ? [remarkWikilink] : []), ...(todos ? [remarkTodoMarker] : [])]}
@@ -419,11 +437,12 @@ export function Markdown({
           if (!untrusted && onOpenFile && localFileLink(url, here())) return url;
           return defaultUrlTransform(url);
         }}
-        components={components}
+        components={COMPONENTS}
       >
         {content}
       </ReactMarkdown>
       </TaskSource.Provider>
+      </Reader.Provider>
     </div>
   );
 }

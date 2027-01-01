@@ -14,8 +14,8 @@ use octipus_core::config::Env;
 use sqlx::PgPool;
 
 use super::{
-    Audience, Job, SkillItem, enqueue_turn_learning, file_skill, gather_evidence, process_job,
-    session_audience,
+    Audience, Job, SkillItem, enqueue_turn_learning, file_skill, gather_evidence, gather_existing,
+    process_job, session_audience,
 };
 use crate::AppState;
 use crate::pipeline::Native;
@@ -23,6 +23,8 @@ use crate::pipeline::Native;
 const U: &str = "11111111-1111-4111-8111-0000000000d1";
 const P: &str = "22222222-2222-4222-8222-0000000000d1";
 const OWN: &str = "33333333-3333-4333-8333-0000000000d1";
+const OTHER: &str = "22222222-2222-4222-8222-0000000000d2";
+const SPACE: &str = "22222222-2222-4222-8222-0000000000d3";
 const GROUP: &str = "33333333-3333-4333-8333-0000000000d2";
 
 async fn seed(db: &PgPool) -> Arc<AppState> {
@@ -93,6 +95,7 @@ async fn stage(db: &PgPool, id: &str) -> (String, String, Option<String>) {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // one session followed from work to proposal
 async fn learning_jobs_read_evidence_skip_shared_sessions_and_file_once() {
     let (_pg, _, db) = common::start_pg().await;
     let state = seed(&db).await;
@@ -175,14 +178,52 @@ async fn learning_jobs_read_evidence_skip_shared_sessions_and_file_once() {
         content: "c".into(),
         signal: "correction",
     };
-    let first = file_skill(&state, &db, &item, U, "learning:j:session:s")
+    let file = async |ws: Option<&str>| {
+        let filed = file_skill(&state, &db, &item, U, ws, "learning:j:session:s").await;
+        filed.unwrap()["status"].as_str().unwrap().to_owned()
+    };
+    // The same in another workspace is another proposal; what is known
+    // everywhere is not proposed for one of them.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES
+           ('{OTHER}', '{U}', 'other', 'Other', 'other', 'personal'), ('{SPACE}', NULL, 's', 'S', 's', 'shared')"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    for (ws, status) in [
+        (Some(P), "proposed"),
+        (Some(P), "duplicate"),
+        (Some(OTHER), "proposed"),
+        (Some(SPACE), "candidate"),
+        (None, "duplicate"),
+    ] {
+        assert_eq!(file(ws).await, status, "{ws:?}");
+    }
+    let placed: Vec<Option<String>> =
+        sqlx::query_scalar("SELECT workspace_id::text FROM skill_proposals ORDER BY created_at")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(placed, [Some(P.into()), Some(OTHER.into()), None]);
+    let known = async |ws: &str| {
+        let e = gather_existing(&db, U, ws, None).await.unwrap();
+        e.value.to_string().matches("Fix the build").count()
+    };
+    assert_eq!((known(P).await, known(SPACE).await), (2, 1));
+    sqlx::raw_sql("DELETE FROM skill_proposals WHERE workspace_id IS NULL")
+        .execute(&db)
         .await
         .unwrap();
-    assert_eq!(first["status"], "proposed");
-    let again = file_skill(&state, &db, &item, U, "learning:j:session:s")
-        .await
-        .unwrap();
-    assert_eq!(again["status"], "duplicate");
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO skills (id, name, description, user_id, workspace_id) VALUES ('here', 'Fix-the build', 'd', '{U}', '{OTHER}');
+         UPDATE skill_proposals SET status = 'promoted' WHERE workspace_id = '{OTHER}'"
+    )))
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(file(Some(OTHER)).await, "duplicate", "its skill is there");
+    assert_eq!(file(None).await, "candidate");
 
     sqlx::query("DELETE FROM background_jobs")
         .execute(&db)

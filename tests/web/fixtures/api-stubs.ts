@@ -339,21 +339,22 @@ export async function stubKnowledge(page: Page, opts: { ready?: boolean } = {}):
 }
 
 export async function stubSkills(page: Page): Promise<void> {
-  await page.route('**/api/skills', (route) =>
+  await page.route(/\/api\/skills(\?.*)?$/, (route) =>
     json(route, 200, {
       skills: [
-        { id: 's1', name: 'refactor', description: 'Refactor code', category: 'coding', isSystem: true, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
-        { id: 's2', name: 'explain', description: 'Explain code', category: 'coding', isSystem: true, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
+        { id: 's1', name: 'refactor', description: 'Refactor code', category: 'coding', isSystem: true, workspaceId: null, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
+        { id: 's2', name: 'explain', description: 'Explain code', category: 'coding', isSystem: true, workspaceId: null, principles: [], bestPractices: [], antiPatterns: [], frameworks: [] },
       ],
     }),
   );
   await page.route('**/api/skills/topics**', (route) => json(route, 200, { assignments: [] }));
-  await page.route('**/api/skills/proposals', (route) => {
+  await page.route(/\/api\/skills\/proposals(\?.*)?$/, (route) => {
     if (route.request().method() === 'GET') {
       return json(route, 200, {
         proposals: [
           {
             id: 'p1',
+            workspaceId: null,
             name: 'auto-test',
             description: 'Generates tests',
             draftPromptTemplate: 'Prompt',
@@ -366,6 +367,7 @@ export async function stubSkills(page: Page): Promise<void> {
           },
           {
             id: 'p2',
+            workspaceId: null,
             name: 'deploy-service',
             description: 'The untagged push failed',
             draftPromptTemplate: '1. Build.\n2. Push it with --tag.\n',

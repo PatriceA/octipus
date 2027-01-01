@@ -63,7 +63,7 @@ pub const COMMANDS: [(&str, &str); 15] = [
     ),
     (
         "skills",
-        "List or select skills: /skills <id or name> always|session|auto [--global]",
+        "List or select skills: /skills <id or name> always|session|auto [--global|--workspace]",
     ),
 ];
 

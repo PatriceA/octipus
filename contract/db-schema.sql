@@ -3594,7 +3594,8 @@ CREATE TABLE public.skill_proposals (
     merged_into_id uuid,
     surfaced_at timestamp with time zone,
     written_in uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    written_level smallint
+    written_level smallint,
+    workspace_id uuid
 );
 
 
@@ -3625,7 +3626,14 @@ CREATE TABLE public.skill_selections (
     scope text DEFAULT ''::text NOT NULL,
     skill_id text NOT NULL,
     mode text NOT NULL,
-    CONSTRAINT skill_selections_check CHECK ((((scope = ''::text) AND (mode = 'always'::text)) OR ((scope <> ''::text) AND (mode = ANY (ARRAY['automatic'::text, 'session'::text])))))
+    workspace_id uuid,
+    missing_since timestamp with time zone,
+    CONSTRAINT skill_selections_check CHECK (
+CASE
+    WHEN (workspace_id IS NOT NULL) THEN ((scope = ('workspace:'::text || (workspace_id)::text)) AND (mode = 'always'::text))
+    WHEN (scope = ''::text) THEN (mode = 'always'::text)
+    ELSE ((scope !~~ 'workspace:%'::text) AND (mode = ANY (ARRAY['automatic'::text, 'session'::text])))
+END)
 );
 
 
@@ -3671,7 +3679,9 @@ CREATE TABLE public.skills (
     archived_at timestamp with time zone,
     curation_notes text,
     owner_edited_at timestamp with time zone,
-    example_prompt text
+    example_prompt text,
+    workspace_id uuid,
+    CONSTRAINT skills_workspace_check CHECK (((workspace_id IS NULL) OR ((NOT is_system) AND (org_id IS NULL))))
 );
 
 
@@ -7791,10 +7801,24 @@ CREATE INDEX skill_proposals_user_idx ON public.skill_proposals USING btree (use
 
 
 --
+-- Name: skill_proposals_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX skill_proposals_workspace_idx ON public.skill_proposals USING btree (workspace_id) WHERE (workspace_id IS NOT NULL);
+
+
+--
 -- Name: skill_registry_installs_owner_listing_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX skill_registry_installs_owner_listing_idx ON public.skill_registry_installs USING btree (owner_key, registry, registry_url_sha256, name);
+
+
+--
+-- Name: skill_selections_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX skill_selections_workspace_idx ON public.skill_selections USING btree (workspace_id) WHERE (workspace_id IS NOT NULL);
 
 
 --
@@ -7823,6 +7847,13 @@ CREATE INDEX skills_last_used_idx ON public.skills USING btree (last_used_at);
 --
 
 CREATE INDEX skills_org_id_idx ON public.skills USING btree (org_id);
+
+
+--
+-- Name: skills_workspace_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX skills_workspace_idx ON public.skills USING btree (workspace_id) WHERE (workspace_id IS NOT NULL);
 
 
 --
@@ -10044,6 +10075,22 @@ ALTER TABLE ONLY public.skill_proposals
 
 
 --
+-- Name: skill_proposals skill_proposals_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.skill_proposals
+    ADD CONSTRAINT skill_proposals_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: skill_selections skill_selections_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.skill_selections
+    ADD CONSTRAINT skill_selections_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+
+
+--
 -- Name: skills skills_org_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10057,6 +10104,14 @@ ALTER TABLE ONLY public.skills
 
 ALTER TABLE ONLY public.skills
     ADD CONSTRAINT skills_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: skills skills_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.skills
+    ADD CONSTRAINT skills_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
 
 
 --

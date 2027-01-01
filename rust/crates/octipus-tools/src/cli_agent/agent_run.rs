@@ -715,7 +715,10 @@ impl CliAgentRun {
             Some("Codex CLI") => Some("external:codex-"),
             _ => None,
         };
-        let key = format!("{}|{}|{native:?}", self.setup.user_id, self.role);
+        let key = format!(
+            "{}|{:?}|{}|{native:?}",
+            self.setup.user_id, self.setup.workspace_id, self.role
+        );
         let previous = {
             let cache = SKILL_INDEX.lock().unwrap_or_else(PoisonError::into_inner);
             match cache.get(&key) {

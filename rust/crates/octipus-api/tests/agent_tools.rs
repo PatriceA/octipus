@@ -19,6 +19,8 @@ mod project_folder;
 mod protection;
 #[path = "agent_tools/questions.rs"]
 mod questions;
+#[path = "agent_tools/skills.rs"]
+mod skills;
 #[path = "agent_tools/steering.rs"]
 mod steering;
 #[path = "agent_tools/unattended.rs"]
@@ -31,6 +33,8 @@ mod workspace_models;
 mod workspace_project;
 #[path = "agent_tools/workspace_reading.rs"]
 mod workspace_reading;
+#[path = "agent_tools/workspace_skills.rs"]
+mod workspace_skills;
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;

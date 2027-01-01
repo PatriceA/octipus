@@ -28,6 +28,8 @@ use super::skill_registry::{Snapshot, is_external};
 use crate::AppState;
 use crate::pipeline::workspace::is_uuid;
 use crate::pipeline::{Failure, Native, Principal, Reply, Workspace, guards, js_trim};
+use crate::workspace_project::owned;
+use octipus_rag::workspace_rule;
 
 /// `skill_topic_assignments` row as Drizzle's `.returning()` gives it.
 const TOPIC_JSON: &str = "json_build_object('id', t.id, 'skillId', t.skill_id, 'topic', t.topic,
@@ -44,6 +46,31 @@ const SKILL_JSON: &str = "json_build_object('name', s.name, 'category', s.catego
 /// `visibleTo($1)`: system, own and the user's orgs' skills.
 pub(crate) const VISIBLE: &str = "(s.is_system OR s.user_id = $1::uuid
     OR s.org_id IN (SELECT m.org_id FROM org_members m WHERE m.user_id = $1::uuid))";
+
+/// The workspace whose skills a request reaches, besides those that apply to
+/// everything: the selected one, or every one with `?allWorkspaces=true` (the
+/// Skills page).
+pub(crate) fn reach(principal: &Principal, query: Option<&str>) -> Option<String> {
+    if query_map(query)
+        .get("allWorkspaces")
+        .is_some_and(|v| v == "true")
+    {
+        return None;
+    }
+    principal.workspace_id().map(str::to_owned)
+}
+
+/// The `workspaceId` member of a body: absent, `null` (everything) or a
+/// workspace.
+#[allow(clippy::option_option)] // absent, null or an id
+pub(crate) fn place(b: &Map<String, Value>) -> Result<Option<Option<&str>>, Failure> {
+    match b.get("workspaceId") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(s)) if is_uuid(s) => Ok(Some(Some(s))),
+        Some(_) => Err(Failure::Validation("body".into())),
+    }
+}
 
 /// Bodies the native handlers parse.
 pub(crate) fn reads_body(method: &Method, rest: &str) -> bool {
@@ -94,25 +121,27 @@ fn portable(row: &Value) -> Value {
     Value::Object(out)
 }
 
-/// Skill rows by `WHERE {cond}`; the user id (if any) binds first, then the
-/// id list (if any).
+/// Skill rows by `WHERE {cond}` that the workspace `ws` reaches; `$1` is the
+/// user, `$2` the id list and `$3` the workspace.
 async fn skill_rows(
     state: &AppState,
     cond: &str,
     order: bool,
-    user: Option<&str>,
-    ids: Option<&[String]>,
+    (user, ids, ws): (Option<&str>, Option<&[String]>, Option<&str>),
 ) -> Result<Vec<Value>, Failure> {
     let order = if order { " ORDER BY s.id" } else { "" };
-    let sql = format!("SELECT {SKILL_JSON} FROM skills s WHERE {cond}{order}");
-    let mut q = sqlx::query_scalar(sqlx::AssertSqlSafe(sql));
-    if let Some(u) = user {
-        q = q.bind(u);
-    }
-    if let Some(ids) = ids {
-        q = q.bind(ids);
-    }
-    let texts: Vec<String> = q.fetch_all(state.db()?).await?;
+    let sql = format!(
+        "SELECT {SKILL_JSON} FROM skills s
+          WHERE ($2::text[] IS NULL OR s.id = ANY($2))
+            AND ({cond}) AND {}{order}",
+        workspace_rule("s.workspace_id", "$3")
+    );
+    let texts: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(user)
+        .bind(ids)
+        .bind(ws)
+        .fetch_all(state.db()?)
+        .await?;
     rows(&texts)
 }
 
@@ -122,28 +151,17 @@ async fn by_ids(
     state: &AppState,
     principal: &Principal,
     ids: &[String],
+    ws: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
     match &principal.user {
         Some(_) if principal.is_admin() => {
-            skill_rows(state, "s.id = ANY($1)", true, None, Some(ids)).await
+            skill_rows(state, "true", true, (None, Some(ids), ws)).await
         }
-        Some(u) => {
-            let cond = format!("s.id = ANY($2) AND {VISIBLE}");
-            skill_rows(state, &cond, true, Some(&u.id), Some(ids)).await
-        }
-        None => {
-            skill_rows(
-                state,
-                "s.id = ANY($1) AND s.is_system",
-                false,
-                None,
-                Some(ids),
-            )
-            .await
-        }
+        Some(u) => skill_rows(state, VISIBLE, true, (Some(&u.id), Some(ids), ws)).await,
+        None => skill_rows(state, "s.is_system", false, (None, Some(ids), ws)).await,
     }
 }
 
@@ -154,6 +172,8 @@ pub(crate) async fn export(
     RawQuery(raw): RawQuery,
 ) -> Result<Response, Failure> {
     let q = query_map(raw.as_deref());
+    let ws = reach(&principal, raw.as_deref());
+    let ws = ws.as_deref();
     let rows = match q.get("ids").filter(|v| !v.is_empty()) {
         Some(ids) => {
             let list: Vec<String> = ids
@@ -161,16 +181,19 @@ pub(crate) async fn export(
                 .map(|s| js_trim(s).to_owned())
                 .filter(|s| !s.is_empty())
                 .collect();
-            by_ids(&state, &principal, &list).await?
+            by_ids(&state, &principal, &list, ws).await?
         }
         // Every custom skill of the user (the system principal: every
         // non-system one), anonymous: system skills; unordered like Node.
         None => match &principal.user {
             Some(u) if u.id == "system" => {
-                skill_rows(&state, "NOT s.is_system", false, None, None).await?
+                skill_rows(&state, "NOT s.is_system", false, (None, None, ws)).await?
             }
-            Some(u) => skill_rows(&state, "s.user_id = $1::uuid", false, Some(&u.id), None).await?,
-            None => skill_rows(&state, "s.is_system", false, None, None).await?,
+            Some(u) => {
+                let own = "s.user_id = $1::uuid";
+                skill_rows(&state, own, false, (Some(&u.id), None, ws)).await?
+            }
+            None => skill_rows(&state, "s.is_system", false, (None, None, ws)).await?,
         },
     };
     if q.get("format").is_some_and(|format| format == "markdown") {
@@ -191,7 +214,8 @@ pub(crate) async fn export_one(
     DecodedParam(id): DecodedParam,
     RawQuery(raw): RawQuery,
 ) -> Result<Response, Failure> {
-    let rows = by_ids(&state, &principal, &[id]).await?;
+    let ws = reach(&principal, raw.as_deref());
+    let rows = by_ids(&state, &principal, &[id], ws.as_deref()).await?;
     let Some(row) = rows.first() else {
         return Ok(
             Reply::status(StatusCode::NOT_FOUND, json!({ "error": "Skill not found" }))
@@ -426,7 +450,8 @@ pub(crate) async fn topic_delete(
 const VIEW_JSON: &str = r#"json_build_object('id', s.id, 'name', s.name, 'category', s.category,
     'description', s.description, 'content', s.content, 'principles', s.principles,
     'bestPractices', s.best_practices, 'antiPatterns', s.anti_patterns, 'frameworks', s.frameworks,
-    'isSystem', s.is_system, 'userId', s.user_id, 'orgId', s.org_id, 'triggers', s.triggers,
+    'isSystem', s.is_system, 'userId', s.user_id, 'orgId', s.org_id,
+    'workspaceId', s.workspace_id, 'triggers', s.triggers,
     'examplePrompt', s.example_prompt,
     'descriptionHash', s.description_hash, 'alwaysInject', s.always_inject,
     'lastUsedAt', to_char(s.last_used_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
@@ -498,25 +523,31 @@ fn not_hidden(snap: &Snapshot, hidden: &HashSet<String>, skills: Vec<Value>) -> 
 }
 
 /// `getAll(owner)`: database skills (visible to the owner; every row for the
-/// system user or none), then the mounted ones, minus the owner's removals.
+/// system user or none) that the workspace `ws` reaches
+/// ([`workspace_rule`]), then the mounted ones, minus the owner's removals.
 pub(crate) async fn all_skills(
     state: &AppState,
     snap: &Snapshot,
     owner: Option<&str>,
+    ws: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
     let texts: Vec<String> = match owner.filter(|u| *u != "system") {
         Some(u) => {
             sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT {VIEW_JSON} FROM skills s WHERE {VISIBLE}"
+                "SELECT {VIEW_JSON} FROM skills s WHERE {VISIBLE} AND {}",
+                workspace_rule("s.workspace_id", "$2")
             )))
             .bind(u)
+            .bind(ws)
             .fetch_all(state.db()?)
             .await?
         }
         None => {
             sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT {VIEW_JSON} FROM skills s"
+                "SELECT {VIEW_JSON} FROM skills s WHERE {}",
+                workspace_rule("s.workspace_id", "$1")
             )))
+            .bind(ws)
             .fetch_all(state.db()?)
             .await?
         }
@@ -528,12 +559,14 @@ pub(crate) async fn all_skills(
 }
 
 /// `getByIds(ids, user)`: database rows ordered by id (`findByIds` /
-/// `findVisibleByIds`), then the mounted ones in the order asked.
+/// `findVisibleByIds`) that the workspace `ws` reaches, then the mounted ones
+/// in the order asked.
 pub(crate) async fn get_by_ids(
     state: &AppState,
     snap: &Snapshot,
     ids: &[&str],
     user: Option<&str>,
+    ws: Option<&str>,
 ) -> Result<Vec<Value>, Failure> {
     let mut wanted: Vec<String> = vec![];
     for id in ids {
@@ -548,17 +581,21 @@ pub(crate) async fn get_by_ids(
     } else {
         match user.filter(|u| *u != "system") {
             Some(u) => sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE} ORDER BY s.id"
+                "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($2) AND {VISIBLE} AND {} ORDER BY s.id",
+                workspace_rule("s.workspace_id", "$3")
             )))
             .bind(u)
             .bind(&db_ids)
+            .bind(ws)
             .fetch_all(state.db()?)
             .await?,
             None => {
                 sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                    "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($1) ORDER BY s.id"
+                    "SELECT {VIEW_JSON} FROM skills s WHERE s.id = ANY($1) AND {} ORDER BY s.id",
+                    workspace_rule("s.workspace_id", "$2")
                 )))
                 .bind(&db_ids)
+                .bind(ws)
                 .fetch_all(state.db()?)
                 .await?
             }
@@ -576,33 +613,18 @@ pub(crate) async fn get_by_ids(
     Ok(not_hidden(snap, &hidden, skills))
 }
 
-/// `registry.get(id, user)`.
+/// `registry.get(id, user)`, from the workspace `ws`.
 pub(crate) async fn registry_get(
     state: &AppState,
     snap: &Snapshot,
     id: &str,
     user: Option<&str>,
+    ws: Option<&str>,
 ) -> Result<Option<Value>, Failure> {
-    let id = snap.canonical_id(id);
-    if user.is_some() {
-        return Ok(get_by_ids(state, snap, &[id], user)
-            .await?
-            .into_iter()
-            .next());
-    }
-    if is_external(id) {
-        return Ok(snap.get(id).map(|s| snap.json(s)));
-    }
-    let text: Option<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {VIEW_JSON} FROM skills s WHERE s.id = $1 LIMIT 1"
-    )))
-    .bind(id)
-    .fetch_optional(state.db()?)
-    .await?;
-    Ok(text
-        .map(|t| view_rows(&[t]))
-        .transpose()?
-        .and_then(|mut r| r.pop()))
+    Ok(get_by_ids(state, snap, &[id], user, ws)
+        .await?
+        .into_iter()
+        .next())
 }
 
 fn status(code: StatusCode, error: &str) -> Reply {
@@ -613,15 +635,18 @@ fn not_authenticated() -> Reply {
     status(StatusCode::UNAUTHORIZED, "Not authenticated")
 }
 
-/// `GET /api/skills`: what the user sees, with the Skills page's flags.
+/// `GET /api/skills?allWorkspaces`: what the user sees, with the Skills
+/// page's flags.
 pub(crate) async fn list(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     let snap = snapshot(&state).await?;
     let user = principal.user.as_ref();
     let owner = user.map(|u| u.id.as_str());
-    let found = all_skills(&state, &snap, owner).await?;
+    let ws = reach(&principal, raw.as_deref());
+    let found = all_skills(&state, &snap, owner, ws.as_deref()).await?;
     let skills: Vec<Value> = found
         .into_iter()
         .filter(|s| user.is_some() || s["isSystem"] == true)
@@ -636,6 +661,10 @@ pub(crate) async fn list(
                 m.insert(
                     "canEdit".into(),
                     (user.is_some() && !mounted && (admin || (!system && own))).into(),
+                );
+                m.insert(
+                    "canMove".into(),
+                    (own && !mounted && !system && !org).into(),
                 );
                 m.insert(
                     "canDelete".into(),
@@ -658,10 +687,12 @@ pub(crate) async fn one(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     DecodedParam(id): DecodedParam,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     let snap = snapshot(&state).await?;
     let user = principal.user.as_ref().map(|u| u.id.as_str());
-    let skill = registry_get(&state, &snap, &id, user)
+    let ws = reach(&principal, raw.as_deref());
+    let skill = registry_get(&state, &snap, &id, user, ws.as_deref())
         .await?
         .filter(|s| user.is_some() || s["isSystem"] == true);
     let Some(skill) = skill else {
@@ -675,14 +706,14 @@ pub(crate) async fn one(
     Ok(Reply::ok(skill))
 }
 
-/// The owner of a personal chat the principal reaches by id
+/// The owner and workspace of a personal chat the principal reaches by id
 /// (`scopedRepos(principal).sessions.findById`); a space principal has no
 /// personal door (Node throws).
 async fn session_owner(
     state: &AppState,
     principal: &Principal,
     id: &str,
-) -> Result<Option<String>, Failure> {
+) -> Result<Option<(String, Option<String>)>, Failure> {
     let ws = match &principal.workspace {
         Some(Workspace::Shared { .. }) => {
             return Err(Failure::internal(
@@ -700,8 +731,8 @@ async fn session_owner(
     } else {
         "s.user_id = $1::uuid"
     };
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT s.user_id::text FROM sessions s
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT s.user_id::text, s.workspace_id::text FROM sessions s
           WHERE s.id = $3::uuid AND ($1::uuid IS NOT NULL) AND {owner_filter}
             AND ($2::uuid IS NULL OR s.workspace_id = $2::uuid OR s.workspace_id IS NULL)
             AND (s.workspace_id IS NULL OR EXISTS (SELECT 1 FROM workspaces pw
@@ -715,42 +746,97 @@ async fn session_owner(
     .await?)
 }
 
-/// `getSkillModes`: user defaults, then the session's choices over them,
-/// keyed by canonical id in first-seen order.
-async fn skill_modes(
+/// A stored choice: the skill's canonical id, the session or workspace it is
+/// for (neither: every chat) and its mode.
+struct Choice {
+    skill: String,
+    scope: String,
+    workspace: Option<String>,
+    mode: String,
+}
+
+/// Every default of `owner`, and the choices of `session`.
+async fn choices(
     state: &AppState,
     snap: &Snapshot,
     owner: &str,
     session: Option<&str>,
-) -> Result<Vec<(String, String)>, Failure> {
-    let rows: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT skill_id, scope, mode FROM skill_selections
-          WHERE user_id = $1 AND scope = ANY($2)",
+) -> Result<Vec<Choice>, Failure> {
+    let rows: Vec<(String, String, Option<String>, String)> = sqlx::query_as(
+        "SELECT skill_id, scope, workspace_id::text, mode FROM skill_selections
+          WHERE user_id = $1 AND (scope = '' OR scope = $2 OR workspace_id IS NOT NULL)
+          ORDER BY skill_id, scope",
     )
     .bind(owner)
-    .bind(match session {
-        Some(s) => vec![String::new(), s.to_owned()],
-        None => vec![String::new()],
-    })
+    .bind(session)
     .fetch_all(state.db()?)
     .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(skill, scope, workspace, mode)| Choice {
+            skill: snap.canonical_id(&skill).to_owned(),
+            scope,
+            workspace,
+            mode,
+        })
+        .collect())
+}
+
+/// `getSkillModes`: the defaults for everything, those of the workspace `ws`
+/// over them, then the session's choices, by skill in first-seen order.
+fn modes_of(choices: &[Choice], ws: Option<&str>) -> Vec<(String, String)> {
     let mut modes: Vec<(String, String)> = vec![];
-    for default in [true, false] {
-        for (skill, scope, mode) in &rows {
-            if scope.is_empty() != default {
-                continue;
-            }
-            let id = snap.canonical_id(skill);
-            match modes.iter_mut().find(|(k, _)| k == id) {
-                Some(entry) => entry.1.clone_from(mode),
-                None => modes.push((id.to_owned(), mode.clone())),
+    let rank = |c: &Choice| match &c.workspace {
+        Some(w) => (Some(w.as_str()) == ws).then_some(1),
+        None if c.scope.is_empty() => Some(0),
+        None => Some(2),
+    };
+    for wanted in 0..3 {
+        for c in choices.iter().filter(|c| rank(c) == Some(wanted)) {
+            match modes.iter_mut().find(|(k, _)| *k == c.skill) {
+                Some(entry) => entry.1.clone_from(&c.mode),
+                None => modes.push((c.skill.clone(), c.mode.clone())),
             }
         }
     }
+    modes
+}
+
+/// Which of `ids` are skills of a workspace that `ws` does not reach: a
+/// choice of one is no missing skill there, it just does not count.
+async fn elsewhere(
+    state: &AppState,
+    ids: &[&str],
+    ws: Option<&str>,
+) -> Result<HashSet<String>, Failure> {
+    let found: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT s.id FROM skills s WHERE s.id = ANY($1) AND NOT ({})",
+        workspace_rule("s.workspace_id", "$2")
+    )))
+    .bind(ids)
+    .bind(ws)
+    .fetch_all(state.db()?)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
+/// The skills that are not on Automatic for `owner` in `session`, a chat of
+/// the workspace `ws`, with their mode.
+pub(crate) async fn skill_modes(
+    state: &AppState,
+    snap: &Snapshot,
+    owner: &str,
+    session: Option<&str>,
+    ws: Option<&str>,
+) -> Result<Vec<(String, String)>, Failure> {
+    let mut modes = modes_of(&choices(state, snap, owner, session).await?, ws);
+    let ids: Vec<&str> = modes.iter().map(|(id, _)| id.as_str()).collect();
+    let elsewhere = elsewhere(state, &ids, ws).await?;
+    modes.retain(|(id, _)| !elsewhere.contains(id));
     Ok(modes)
 }
 
-/// `GET /api/skills/usage?sessionId`.
+/// `GET /api/skills/usage?sessionId&allWorkspaces`.
 pub(crate) async fn usage(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -765,42 +851,62 @@ pub(crate) async fn usage(
         return Ok(not_authenticated());
     };
     let mut owner = user.id.clone();
+    let mut ws = principal.workspace_id().map(str::to_owned);
+    let mut reached = reach(&principal, raw.as_deref());
     if let Some(id) = session {
         match session_owner(&state, &principal, id).await? {
-            Some(o) => owner = o,
+            Some((o, of)) => {
+                owner = o;
+                reached.clone_from(&of);
+                ws = of;
+            }
             None => return Ok(status(StatusCode::NOT_FOUND, "Session not found")),
         }
     }
     let snap = snapshot(&state).await?;
-    let modes = skill_modes(&state, &snap, &owner, session).await?;
-    let available = all_skills(&state, &snap, Some(&owner)).await?;
-    let mode_of = |id: &str| {
-        modes
-            .iter()
-            .find(|(k, _)| k == id)
-            .map_or("automatic", |(_, m)| m.as_str())
-            .to_owned()
-    };
+    let choices = choices(&state, &snap, &owner, session).await?;
+    let modes = modes_of(&choices, ws.as_deref());
+    let available = all_skills(&state, &snap, Some(&owner), reached.as_deref()).await?;
+    let entry =
+        |id: &str, of_workspace: &Value, name: &Value, description: &Value, available: bool| {
+            let of = || choices.iter().filter(|c| c.skill == id);
+            let mode = modes.iter().find(|(k, _)| k == id);
+            json!({ "id": id, "name": name, "description": description, "workspaceId": of_workspace,
+            "mode": mode.map_or("automatic", |(_, m)| m.as_str()), "available": available,
+            "alwaysEverywhere": of().any(|c| c.scope.is_empty()),
+            "alwaysWorkspaceIds": of().filter_map(|c| c.workspace.as_deref()).collect::<Vec<_>>() })
+        };
     let mut skills: Vec<Value> = available
         .iter()
         .map(|s| {
-            json!({ "id": s["id"], "name": s["name"], "description": s["description"],
-                "mode": mode_of(id_of(s)), "available": true })
+            entry(
+                id_of(s),
+                &s["workspaceId"],
+                &s["name"],
+                &s["description"],
+                true,
+            )
         })
         .collect();
     // Deleted or unmounted pins remain removable rather than silently disappearing.
-    for (id, mode) in &modes {
-        if !available.iter().any(|s| id_of(s) == id) {
-            skills.push(json!({ "id": id, "name": id,
-                "description": "This selected skill is unavailable. Choose Automatic to continue without it.",
-                "mode": mode, "available": false }));
+    let mut missing: Vec<&str> = vec![];
+    for c in &choices {
+        let shown = missing.contains(&c.skill.as_str());
+        if !shown && !available.iter().any(|s| id_of(s) == c.skill) {
+            missing.push(&c.skill);
         }
     }
-    Ok(Reply::ok(json!({ "skills": skills })))
+    let elsewhere = elsewhere(&state, &missing, reached.as_deref()).await?;
+    for id in missing.into_iter().filter(|id| !elsewhere.contains(*id)) {
+        let text = "This selected skill is unavailable. Choose Automatic to continue without it.";
+        skills.push(entry(id, &Value::Null, &id.into(), &text.into(), false));
+    }
+    // `workspaceId`: whose choices count here; a chat may be in no workspace.
+    Ok(Reply::ok(json!({ "skills": skills, "workspaceId": ws })))
 }
 
 /// The `PATCH /api/skills/usage` body schema.
-fn usage_body(b: &Map<String, Value>) -> Result<(String, String, Option<String>), Failure> {
+fn usage_body(b: &Map<String, Value>) -> Result<(String, String, Target), Failure> {
     let invalid = || Failure::Validation("body".into());
     let skill = match b.get("skillId") {
         Some(Value::String(s)) if (1..=512).contains(&utf16_len(s)) => s.clone(),
@@ -812,30 +918,56 @@ fn usage_body(b: &Map<String, Value>) -> Result<(String, String, Option<String>)
         }
         _ => return Err(invalid()),
     };
-    let session = match b.get("sessionId") {
-        None => None,
-        Some(Value::String(s)) if is_uuid(s) => Some(s.clone()),
-        Some(_) => return Err(invalid()),
+    let id = |key: &str| match b.get(key) {
+        None => Ok(None),
+        Some(Value::String(s)) if is_uuid(s) => Ok(Some(s.to_lowercase())),
+        Some(_) => Err(invalid()),
     };
-    Ok((skill, mode, session))
+    let target = match (id("sessionId")?, id("workspaceId")?) {
+        (None, None) => Target::Everything,
+        (Some(s), None) => Target::Session(s),
+        (chat, Some(id)) => Target::Workspace { id, chat },
+    };
+    Ok((skill, mode, target))
 }
 
-/// `PATCH /api/skills/usage`: the user's mode for a skill, as a default or
-/// for one of their chats (`skillSelectionRepository.set`).
+/// What a choice is for.
+enum Target {
+    Everything,
+    Session(String),
+    /// Every chat of the workspace; `chat` is the one it is set from, whose
+    /// own choice it takes the place of.
+    Workspace {
+        id: String,
+        chat: Option<String>,
+    },
+}
+
+/// `PATCH /api/skills/usage`: the user's mode for a skill, as a default for
+/// every chat or for those of one workspace, or for one chat
+/// (`skillSelectionRepository.set`).
 pub(crate) async fn set_usage(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
-    let (skill_id, mode, session) = usage_body(&body_object(&bytes)?)?;
+    let (skill_id, mode, target) = usage_body(&body_object(&bytes)?)?;
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
     };
     let owner = user.id.clone();
-    if let Some(id) = &session {
-        let Some(chat_owner) = session_owner(&state, &principal, id).await? else {
+    let mut ws = reach(&principal, raw.as_deref());
+    let chat = match &target {
+        Target::Session(id) => Some(id),
+        Target::Workspace { chat, .. } => chat.as_ref(),
+        Target::Everything => None,
+    };
+    if let Some(id) = chat {
+        let Some((chat_owner, of)) = session_owner(&state, &principal, id).await? else {
             return Ok(status(StatusCode::NOT_FOUND, "Session not found"));
         };
+        ws = of;
         // Admins may read another user's chat, but never change that user's skill defaults.
         if chat_owner != owner {
             return Ok(status(
@@ -844,13 +976,19 @@ pub(crate) async fn set_usage(
             ));
         }
     }
-    if mode == "session" && session.is_none() {
+    if mode == "session" && !matches!(target, Target::Session(_)) {
         return Ok(status(StatusCode::BAD_REQUEST, "A session is required"));
+    }
+    if let Target::Workspace { id, chat } = &target {
+        if !owned(state.db()?, &owner, id).await? || (chat.is_some() && ws.as_ref() != Some(id)) {
+            return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
+        }
+        ws = Some(id.clone());
     }
     let snap = snapshot(&state).await?;
     let skill_id = snap.canonical_id(&skill_id).to_owned();
     if mode != "automatic"
-        && !all_skills(&state, &snap, Some(&owner))
+        && !all_skills(&state, &snap, Some(&owner), ws.as_deref())
             .await?
             .iter()
             .any(|s| id_of(s) == skill_id)
@@ -863,7 +1001,8 @@ pub(crate) async fn set_usage(
         &owner,
         &skill_id,
         &mode,
-        session.as_deref(),
+        &target,
+        principal.workspace_id(),
         &aliases,
     )
     .await?;
@@ -871,7 +1010,7 @@ pub(crate) async fn set_usage(
 }
 
 /// `HELP` of src/skills/selection-command.ts.
-const SELECTION_HELP: &str = "Skills: /skills [list] | /skills <id or name> always|session|auto | /skills <id or name> auto --global\nAlways is your default for all chats. Session and auto override it only in this chat. Changes apply to new turns and agents.";
+const SELECTION_HELP: &str = "Skills: /skills [list] | /skills <id or name> always|session|auto | /skills <id or name> auto --global | /skills <id or name> always|auto --workspace\nAlways is your default for all chats, with --workspace for those of this workspace. Session and auto override it only in this chat. Changes apply to new turns and agents.";
 
 /// `handleSkillSelectionCommand`: the `/skills` command of every chat
 /// client.
@@ -883,6 +1022,7 @@ pub(crate) async fn selection_command(
     state: &AppState,
     user: &str,
     session: Option<&str>,
+    workspace: Option<&str>,
     raw: &str,
 ) -> Result<String, Failure> {
     static PICK: LazyLock<Option<regex::Regex>> =
@@ -893,12 +1033,14 @@ pub(crate) async fn selection_command(
     if args == "help" || args == "--help" {
         return Ok(SELECTION_HELP.into());
     }
-    let global = args.ends_with(" --global");
-    let input = if global {
-        crate::pipeline::js_trim(&args[..args.len() - 9])
+    let (input, global, only_here) = if let Some(rest) = args.strip_suffix(" --global") {
+        (rest, true, false)
+    } else if let Some(rest) = args.strip_suffix(" --workspace") {
+        (rest, false, true)
     } else {
-        args
+        (args, false, false)
     };
+    let input = crate::pipeline::js_trim(input);
     let pick = PICK
         .as_ref()
         .ok_or_else(|| Failure::internal("skill pick pattern"))?
@@ -907,19 +1049,25 @@ pub(crate) async fn selection_command(
         return Ok(SELECTION_HELP.into());
     }
     // Never allow a command to write another user's session, even with a guessed id.
+    // A chat decides the workspace, also when another one is selected.
+    let mut ws = workspace.map(str::to_owned);
     if let Some(id) = session {
-        let row: Option<(String, String)> =
-            sqlx::query_as("SELECT user_id::text, kind FROM sessions WHERE id = $1::uuid")
-                .bind(id)
-                .fetch_optional(state.db()?)
-                .await?;
-        if !row.is_some_and(|(owner, kind)| owner == user && kind != "room") {
-            return Ok("Session not found. Start or select a chat first.".into());
+        let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT user_id::text, kind, workspace_id::text FROM sessions WHERE id = $1::uuid",
+        )
+        .bind(id)
+        .fetch_optional(state.db()?)
+        .await?;
+        match row {
+            Some((owner, kind, of)) if owner == user && kind != "room" => ws = of,
+            _ => return Ok("Session not found. Start or select a chat first.".into()),
         }
     }
+    let ws = ws.as_deref();
     let snap = snapshot(state).await?;
-    let available = all_skills(state, &snap, Some(user)).await?;
-    let modes = skill_modes(state, &snap, user, if global { None } else { session }).await?;
+    let available = all_skills(state, &snap, Some(user), ws).await?;
+    let pinned = session.filter(|_| !global && !only_here);
+    let modes = skill_modes(state, &snap, user, pinned, ws).await?;
     let mode_of = |id: &str| modes.iter().find(|(k, _)| k == id).map(|(_, m)| m.as_str());
     let Some(pick) = pick else {
         let mut rows: Vec<String> = available
@@ -954,9 +1102,16 @@ pub(crate) async fn selection_command(
         Some("always") => "always",
         _ => "session",
     };
-    if mode == "session" && (global || session.is_none()) {
-        return Ok("This session requires an active chat and cannot use --global.".into());
+    if mode == "session" && (global || only_here || session.is_none()) {
+        return Ok(
+            "This session requires an active chat and cannot use --global or --workspace.".into(),
+        );
     }
+    let own_workspace = match ws {
+        Some(w) if only_here && owned(state.db()?, user, w).await? => Some(w.to_owned()),
+        _ if only_here => return Ok("This chat has no workspace of your own.".into()),
+        _ => None,
+    };
     let canonical = snap.canonical_id(name);
     let mut found: Vec<&Value> = available.iter().filter(|s| id_of(s) == canonical).collect();
     if found.is_empty() {
@@ -965,6 +1120,10 @@ pub(crate) async fn selection_command(
             .iter()
             .filter(|s| s["name"].as_str().unwrap_or_default().to_lowercase() == lower)
             .collect();
+        // The skill of this workspace goes before a general one of that name.
+        if ws.is_some() && found.iter().any(|s| !s["workspaceId"].is_null()) {
+            found.retain(|s| !s["workspaceId"].is_null());
+        }
     }
     if found.len() > 1 {
         return Ok("More than one skill has that name. Use the id from /skills.".into());
@@ -978,21 +1137,31 @@ pub(crate) async fn selection_command(
             ));
         }
     };
-    let session_scope = if global { None } else { session };
+    let target = match (own_workspace, session) {
+        (Some(id), chat) => Target::Workspace {
+            id,
+            chat: chat.map(str::to_owned),
+        },
+        (None, Some(s)) if !global => Target::Session(s.to_owned()),
+        _ => Target::Everything,
+    };
     write_selection(
         state.db()?,
         user,
         &skill_id,
         mode,
-        session_scope,
+        &target,
+        ws,
         &snap.source_ids(&skill_id),
     )
     .await?;
-    let label = match mode {
-        "always" => "Always (all your chats)",
-        "session" => "This session",
-        _ if session_scope.is_none() => "Automatic (default)",
-        _ => "Automatic (this session)",
+    let label = match (mode, &target) {
+        ("always", Target::Workspace { .. }) => "Always (chats of this workspace)",
+        ("always", _) => "Always (all your chats)",
+        ("session", _) => "This session",
+        (_, Target::Workspace { .. }) => "Automatic (this workspace)",
+        (_, Target::Everything) => "Automatic (default)",
+        (_, Target::Session(_)) => "Automatic (this session)",
     };
     let shown = found
         .first()
@@ -1004,60 +1173,74 @@ pub(crate) async fn selection_command(
 }
 
 /// `skillSelectionRepository.set(user, skill, mode, session, aliases)`.
+/// Always for everything takes the place of Always for single workspaces and
+/// of this chat's choice; Always for one workspace takes the place of Always
+/// for everything, and of the choice of the chat it is set from. Automatic removes a default, for everything also that of
+/// `current`, the workspace the user is in.
 async fn write_selection(
     db: &sqlx::PgPool,
     owner: &str,
     skill_id: &str,
     mode: &str,
-    session: Option<&str>,
+    target: &Target,
+    current: Option<&str>,
     aliases: &[String],
 ) -> Result<(), sqlx::Error> {
-    let scope = if mode == "always" {
-        String::new()
-    } else {
-        session.unwrap_or_default().to_owned()
+    let of = |w: &str| format!("workspace:{w}");
+    let always = mode == "always";
+    let mut gone = vec![String::new()];
+    let mut every_workspace = false;
+    let written = match target {
+        Target::Everything if always => {
+            every_workspace = true;
+            Some((String::new(), None))
+        }
+        Target::Everything => {
+            gone.extend(current.map(of));
+            None
+        }
+        Target::Workspace { id: w, chat } => {
+            if !always {
+                gone.clear();
+            }
+            gone.push(of(w));
+            gone.extend(chat.clone());
+            always.then(|| (of(w), Some(w.as_str())))
+        }
+        Target::Session(s) => {
+            gone.push(s.clone());
+            if always {
+                every_workspace = true;
+                Some((String::new(), None))
+            } else {
+                gone.remove(0);
+                Some((s.clone(), None))
+            }
+        }
     };
-    let old: Vec<&String> = aliases.iter().filter(|id| *id != skill_id).collect();
     let mut tx = db.begin().await?;
-    if !old.is_empty() {
+    sqlx::query(
+        "DELETE FROM skill_selections WHERE user_id = $1 AND (skill_id = $2 OR skill_id = ANY($3))
+            AND (scope = ANY($4) OR ($5 AND workspace_id IS NOT NULL))",
+    )
+    .bind(owner)
+    .bind(skill_id)
+    .bind(aliases)
+    .bind(&gone)
+    .bind(every_workspace)
+    .execute(&mut *tx)
+    .await?;
+    if let Some((scope, workspace)) = written {
         sqlx::query(
-            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
-        )
-        .bind(owner)
-        .bind(&old)
-        .bind(&scope)
-        .execute(&mut *tx)
-        .await?;
-    }
-    if mode == "automatic" && session.is_none() {
-        sqlx::query(
-            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = $2 AND scope = $3",
-        )
-        .bind(owner)
-        .bind(skill_id)
-        .bind(&scope)
-        .execute(&mut *tx)
-        .await?;
-    } else {
-        sqlx::query(
-            "INSERT INTO skill_selections (user_id, skill_id, scope, mode) VALUES ($1, $2, $3, $4)
+            "INSERT INTO skill_selections (user_id, skill_id, scope, mode, workspace_id)
+             VALUES ($1, $2, $3, $4, $5::uuid)
              ON CONFLICT (user_id, scope, skill_id) DO UPDATE SET mode = $4",
         )
         .bind(owner)
         .bind(skill_id)
         .bind(&scope)
         .bind(mode)
-        .execute(&mut *tx)
-        .await?;
-    }
-    // Choosing Always also clears this session's override.
-    if let (true, Some(id)) = (mode == "always", session) {
-        sqlx::query(
-            "DELETE FROM skill_selections WHERE user_id = $1 AND skill_id = ANY($2) AND scope = $3",
-        )
-        .bind(owner)
-        .bind(aliases)
-        .bind(id)
+        .bind(workspace)
         .execute(&mut *tx)
         .await?;
     }
@@ -1115,8 +1298,28 @@ fn array(b: &Map<String, Value>, key: &str) -> Option<String> {
     b.get(key).map(Value::to_string)
 }
 
-/// `POST /api/skills`: a custom skill of the user; created in person it is
-/// locked against learning patches (`ownerEditedAt`).
+/// Whether `ws` is `user`'s own personal workspace, which then stays so until
+/// the end of the transaction: a deletion or a change of owner waits, or was
+/// first and the answer is no.
+pub(crate) async fn held(
+    tx: &mut sqlx::PgConnection,
+    user: &str,
+    ws: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, i32>(
+        "SELECT 1 FROM workspaces WHERE id = $1::uuid AND user_id = $2::uuid AND kind = 'personal'
+          FOR SHARE",
+    )
+    .bind(ws)
+    .bind(user)
+    .fetch_optional(tx)
+    .await
+    .map(|row| row.is_some())
+}
+
+/// `POST /api/skills`: a custom skill of the user, for everything or for one
+/// workspace (`workspaceId`); created in person it is locked against learning
+/// patches (`ownerEditedAt`).
 pub(crate) async fn create_skill(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -1124,16 +1327,24 @@ pub(crate) async fn create_skill(
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
     skill_fields(&b, true)?;
+    let ws = place(&b)?.flatten();
     let Some(user) = principal.user.as_ref() else {
         // Node answers 200 here.
         return Ok(Reply::ok(json!({ "error": "Not authenticated" })));
     };
+    let mut tx = state.db()?.begin().await?;
+    if let Some(ws) = ws
+        && !held(&mut tx, &user.id, ws).await?
+    {
+        return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
+    }
     let empty = || "[]".to_owned();
     let row: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "INSERT INTO skills AS s (id, name, category, description, content, principles,
-            best_practices, anti_patterns, frameworks, is_system, user_id, owner_edited_at)
+            best_practices, anti_patterns, frameworks, is_system, user_id, owner_edited_at, workspace_id)
          VALUES (COALESCE($1, gen_random_uuid()::text), $2, $3, $4, $5, $6::jsonb, $7::jsonb,
-            $8::jsonb, $9::jsonb, false, $10::uuid, CASE WHEN $11 THEN now() END)
+            $8::jsonb, $9::jsonb, false, $10::uuid, CASE WHEN $11 THEN now() END,
+            $12::uuid)
          RETURNING {}",
         row_json()
     )))
@@ -1148,22 +1359,28 @@ pub(crate) async fn create_skill(
     .bind(array(&b, "frameworks").unwrap_or_else(empty))
     .bind(&user.id)
     .bind(principal.is_in_person_write())
-    .fetch_one(state.db()?)
+    .bind(ws)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Reply::ok(rows(&[row])?.remove(0)))
 }
 
 /// `PATCH /api/skills/{id}`: `updateSkill` (src/skills/update.ts). A name or
 /// description change drops the embedding for the backfill; the owner editing
-/// in person stamps `ownerEditedAt`.
+/// in person stamps `ownerEditedAt`. `workspaceId` moves an own skill to one
+/// workspace or, as `null`, to everything; that is no edit of its text.
+#[allow(clippy::too_many_lines)] // one request, checked in the order of its answers
 pub(crate) async fn update_skill(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     DecodedParam(id): DecodedParam,
+    RawQuery(raw): RawQuery,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
     skill_fields(&b, false)?;
+    let moved = place(&b)?;
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
     };
@@ -1181,13 +1398,17 @@ pub(crate) async fn update_skill(
             "Mounted skills are read-only in Octipus. Update the source SKILL.md and use Reload mounted skills.",
         ));
     }
-    let existing: Option<(Option<String>, bool, String, String)> = sqlx::query_as(
-        "SELECT user_id::text, is_system, name, description FROM skills WHERE id = $1 LIMIT 1",
-    )
-    .bind(&id)
-    .fetch_optional(state.db()?)
-    .await?;
-    let Some((row_owner, is_system, name, description)) = existing else {
+    let existing: Option<(Option<String>, bool, String, String, bool)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT user_id::text, is_system, name, description, org_id IS NOT NULL FROM skills
+              WHERE id = $1 AND {} LIMIT 1",
+            workspace_rule("workspace_id", "$2")
+        )))
+        .bind(&id)
+        .bind(reach(&principal, raw.as_deref()))
+        .fetch_optional(state.db()?)
+        .await?;
+    let Some((row_owner, is_system, name, description, shared)) = existing else {
         return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
     };
     let own = row_owner.as_deref() == Some(user.id.as_str());
@@ -1205,15 +1426,54 @@ pub(crate) async fn update_skill(
             ));
         }
     }
-    if !TEXT_FIELDS
+    let edited = TEXT_FIELDS
         .iter()
         .chain(&ARRAY_FIELDS)
-        .any(|k| b.contains_key(*k))
-    {
+        .any(|k| b.contains_key(*k));
+    if !edited && moved.is_none() {
         return Ok(status(
             StatusCode::BAD_REQUEST,
             "Provide at least one skill field to update",
         ));
+    }
+    if let Some(to) = moved {
+        if !own {
+            return Ok(status(
+                StatusCode::FORBIDDEN,
+                "Only its owner can choose where a skill applies",
+            ));
+        }
+        if to.is_some() && (is_system || shared) {
+            return Ok(status(
+                StatusCode::CONFLICT,
+                "A shared skill applies to every workspace. Set it to Always for one workspace instead.",
+            ));
+        }
+    }
+    let mut tx = state.db()?.begin().await?;
+    if let Some(Some(ws)) = moved {
+        if !held(&mut tx, &user.id, ws).await? {
+            return Ok(status(StatusCode::NOT_FOUND, "Workspace not found"));
+        }
+        // The skill first, then its choices, as a deletion does it.
+        let there: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM skills WHERE id = $1 FOR UPDATE")
+                .bind(&id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if there.is_none() {
+            return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
+        }
+        // Choices made where it no longer applies go with the move.
+        sqlx::query(
+            "DELETE FROM skill_selections c WHERE c.skill_id = $1 AND (c.workspace_id <> $2::uuid
+                OR (c.workspace_id IS NULL AND EXISTS (SELECT 1 FROM sessions s
+                     WHERE s.id::text = c.scope AND s.workspace_id <> $2::uuid)))",
+        )
+        .bind(&id)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
     }
     let reembed = text(&b, "name").is_some_and(|v| v != name)
         || text(&b, "description").is_some_and(|v| v != description);
@@ -1227,6 +1487,7 @@ pub(crate) async fn update_skill(
             owner_edited_at = CASE WHEN $10 THEN now() ELSE owner_edited_at END,
             description_embedding = CASE WHEN $11 THEN NULL ELSE description_embedding END,
             description_hash = CASE WHEN $11 THEN NULL ELSE description_hash END,
+            workspace_id = CASE WHEN $12 THEN $13::uuid ELSE workspace_id END,
             updated_at = now()
          WHERE id = $1 RETURNING {}",
         row_json()
@@ -1240,13 +1501,19 @@ pub(crate) async fn update_skill(
     .bind(array(&b, "bestPractices"))
     .bind(array(&b, "antiPatterns"))
     .bind(array(&b, "frameworks"))
-    .bind(principal.is_in_person_write() && own)
+    .bind(principal.is_in_person_write() && own && edited)
     .bind(reembed)
-    .fetch_optional(state.db()?)
+    .bind(moved.is_some())
+    .bind(moved.flatten())
+    .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
         return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
     };
+    if moved.is_some() {
+        super::skill_proposals::follow_skill(&mut tx, &id).await?;
+    }
+    tx.commit().await?;
     Ok(Reply::ok(rows(&[row])?.remove(0)))
 }
 
@@ -1256,13 +1523,15 @@ pub(crate) async fn delete_skill(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
     DecodedParam(id): DecodedParam,
+    RawQuery(raw): RawQuery,
 ) -> Result<Reply, Failure> {
     let Some(user) = principal.user.as_ref() else {
         return Ok(not_authenticated());
     };
     let owner = user.id.as_str();
     let snap = snapshot(&state).await?;
-    let Some(existing) = registry_get(&state, &snap, &id, Some(owner)).await? else {
+    let ws = reach(&principal, raw.as_deref());
+    let Some(existing) = registry_get(&state, &snap, &id, Some(owner), ws.as_deref()).await? else {
         return Ok(status(StatusCode::NOT_FOUND, "Skill not found"));
     };
     let id = id_of(&existing);
@@ -1294,23 +1563,26 @@ pub(crate) async fn delete_skill(
     if !user.is_admin && row_owner != Some(owner) {
         return Ok(status(StatusCode::FORBIDDEN, "Not authorized"));
     }
-    sqlx::query("DELETE FROM skill_selections WHERE skill_id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    let deleted = sqlx::query("DELETE FROM skills WHERE id = $1")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+    let gone: Option<crate::selected_skills::Had> = sqlx::query_as(
+        "DELETE FROM skills WHERE id = $1
+         RETURNING id, name, user_id::text AS owner, org_id::text AS org",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let deleted = gone.is_some();
+    if let Some(gone) = gone {
+        crate::selected_skills::drop_lost(&mut tx, &[gone], None, Some(owner)).await?;
+    }
     tx.commit().await?;
     Ok(Reply::ok(
-        json!({ "deleted": deleted > 0, "removal": "deleted" }),
+        json!({ "deleted": deleted, "removal": "deleted" }),
     ))
 }
 
 /// `GET /api/skills/topics?topic&skillId`: every assignment (an empty filter
-/// is none), for a non-admin only those of skills they see.
+/// is none), for a non-admin only those of skills they see. An administrator
+/// sees other people's too, but of their own skills only those reached here.
 pub(crate) async fn topics(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
@@ -1351,9 +1623,22 @@ pub(crate) async fn topics(
     }
     let texts: Vec<String> = query.fetch_all(state.db()?).await?;
     let mut assignments = rows(&texts)?;
-    if !principal.is_admin() {
+    let ws = reach(&principal, raw.as_deref());
+    if principal.is_admin() {
+        let hidden: HashSet<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT s.id FROM skills s WHERE s.user_id = $1::uuid AND NOT ({})",
+            workspace_rule("s.workspace_id", "$2")
+        )))
+        .bind(&user.id)
+        .bind(&ws)
+        .fetch_all(state.db()?)
+        .await?
+        .into_iter()
+        .collect();
+        assignments.retain(|a| a["skillId"].as_str().is_none_or(|id| !hidden.contains(id)));
+    } else {
         // Another user's private skill stays invisible, name included.
-        let visible: HashSet<String> = all_skills(&state, &snap, Some(&user.id))
+        let visible: HashSet<String> = all_skills(&state, &snap, Some(&user.id), ws.as_deref())
             .await?
             .iter()
             .flat_map(|s| snap.source_ids(id_of(s)))
@@ -1377,6 +1662,7 @@ pub(crate) async fn topics(
 pub(crate) async fn assign_topic(
     State(state): State<Arc<AppState>>,
     Extension(principal): Extension<Principal>,
+    RawQuery(raw): RawQuery,
     bytes: Bytes,
 ) -> Result<Reply, Failure> {
     let b = body_object(&bytes)?;
@@ -1389,7 +1675,8 @@ pub(crate) async fn assign_topic(
     admin_or_reply!(principal);
     let user = principal.user.as_ref().map(|u| u.id.as_str());
     let snap = snapshot(&state).await?;
-    let Some(skill) = registry_get(&state, &snap, &skill_id, user).await? else {
+    let ws = reach(&principal, raw.as_deref());
+    let Some(skill) = registry_get(&state, &snap, &skill_id, user, ws.as_deref()).await? else {
         return Ok(Reply::ok(json!({ "error": "Skill not found" })));
     };
     let skill_id = id_of(&skill).to_owned();

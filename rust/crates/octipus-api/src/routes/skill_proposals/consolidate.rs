@@ -112,6 +112,7 @@ pub(crate) async fn consolidate(state: &Arc<AppState>, user: &str) -> Result<Rep
             "SELECT a.id::text, b.id::text, 1 - (a.embedding <=> b.embedding) AS similarity
                FROM skill_proposals a
                JOIN skill_proposals b ON b.user_id = a.user_id AND a.id < b.id
+                    AND a.workspace_id IS NOT DISTINCT FROM b.workspace_id
               WHERE a.user_id = $1::uuid
                 AND a.status IN ('pending', 'candidate') AND b.status IN ('pending', 'candidate')
                 AND a.kind <> 'patch' AND b.kind <> 'patch'

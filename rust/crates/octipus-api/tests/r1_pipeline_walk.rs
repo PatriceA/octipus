@@ -1075,10 +1075,15 @@ async fn a_stage_gets_the_workspace_instructions() {
         "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
          INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'primary', 'ws-model' FROM workspaces;
          INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
+         INSERT INTO skills (id, name, description, content, user_id) SELECT 'step-skill', 'Step skill', 'd', 'STEP-SKILL-TEXT', id FROM users WHERE username = 'alice';
+             UPDATE skills s SET workspace_id = w.id FROM workspaces w WHERE w.user_id = s.user_id AND w.is_default;
+         INSERT INTO skill_selections (user_id, skill_id, mode) SELECT user_id::text, id, 'always' FROM skills WHERE id = 'step-skill';
+         INSERT INTO skills (id, name, description, content, user_id) SELECT 'always-skill', 'Always skill', 'd', 'ALWAYS-SKILL-TEXT', user_id FROM skills WHERE id = 'step-skill';
+         INSERT INTO skill_selections (user_id, skill_id, mode) SELECT user_id::text, id, 'always' FROM skills WHERE id = 'always-skill';
          INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
            ('told', 'Told', false, '[
              {\"name\": \"One\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"first stage\"},
-             {\"name\": \"Two\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"second stage\"}
+             {\"name\": \"Two\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"second stage\", \"skillIds\": [\"step-skill\"]}
            ]'::jsonb);",
     )
     .await;
@@ -1111,12 +1116,70 @@ async fn a_stage_gets_the_workspace_instructions() {
             "{sent}"
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
+        // A skill the step names and the user switched on is there once.
+        for text in ["STEP-SKILL-TEXT", "ALWAYS-SKILL-TEXT"] {
+            assert_eq!(sent.matches(text).count(), 1, "{sent}");
+        }
+        assert_eq!(
+            sent.contains("# Skills this step requires"),
+            stage == "second stage"
+        );
     }
     assert_eq!(asked(&chats, "first stage")[0], "ws-model");
     let second: Vec<String> = asked(&chats, "second stage");
     assert_eq!(second.first().unwrap(), "ws-model", "{second:?}");
     assert_eq!(second.last().unwrap(), "ws-spare", "{second:?}");
     assert!(!asked(&chats, "stage").contains(&"chat-model".to_owned()));
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
+/// A step never runs without a skill it names, also when it is there for
+/// another workspace only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stage_without_its_skill_does_not_run() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(Vec::new()).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO workspaces (id, user_id, slug, name, files_dir, kind) VALUES ('bbbbbbbb-0000-4000-8000-0000000000b1', '{ALICE}', 'b', 'B', 'b', 'personal');
+             INSERT INTO skills (id, name, description, content, user_id, workspace_id) VALUES ('skill-of-b', 'B', 'd', 'c', '{ALICE}', 'bbbbbbbb-0000-4000-8000-0000000000b1');
+             INSERT INTO pipeline_templates (name, description, is_preset, steps)
+               SELECT s, 'Gone', false, jsonb_build_array(jsonb_build_object('name', 'One', 'topic', 'walk-auditor', 'promptTemplate', 'only stage', 'skillIds', jsonb_build_array(s)))
+                 FROM (VALUES ('no-such-skill'), ('skill-of-b')) AS v(s);"
+        ),
+    )
+    .await;
+    let app = router(state(&pool));
+    for skill in ["no-such-skill", "skill-of-b"] {
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/pipelines",
+            Some(json!({"templateName": skill, "description": "Check"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let id = body["pipelineId"].as_str().unwrap();
+        let end = wait_for(&pool, id, &["completed", "failed", "paused", "stopped"]).await;
+        let nodes: Vec<String> =
+            sqlx::query_scalar("SELECT n::text FROM pipeline_nodes n WHERE pipeline_id::text = $1")
+                .bind(id)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_ne!(end, "completed", "{nodes:?}");
+        assert!(
+            nodes.iter().any(|n| n.contains(skill)),
+            "it says which one: {nodes:?}"
+        );
+    }
+    let sent = json!(*fake.chats.lock().unwrap()).to_string();
+    assert!(!sent.contains("only stage"), "{sent}");
     drop(fake);
     pool.close().await;
     drop(pg);
@@ -1165,11 +1228,13 @@ async fn a_lane_gets_the_workspace_instructions() {
             "INSERT INTO workspace_projects (workspace_id, instructions) SELECT id, 'Answer in Dutch.' FROM workspaces;
              INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'role', 'walk-auditor', 'primary', 'ws-model' FROM workspaces;
              INSERT INTO workspace_models (workspace_id, scope, name, slot, model_name) SELECT id, 'topic', 'build', 'backup', 'ws-spare' FROM workspaces;
+             INSERT INTO skills (id, name, description, content, user_id) SELECT 'step-skill', 'Step skill', 'd', 'STEP-SKILL-TEXT', id FROM users WHERE username = 'alice';
+             UPDATE skills s SET workspace_id = w.id FROM workspaces w WHERE w.user_id = s.user_id AND w.is_default;
              INSERT INTO pipeline_templates (name, description, is_preset, steps) VALUES
                ('lanes', 'Lanes', false, '[
                  {{\"name\": \"Plan\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"plan it\"}},
                  {{\"name\": \"Item\", \"topic\": \"walk-auditor\", \"promptTemplate\": \"item stage\",
-                   \"loopOverPlan\": true, \"readOnly\": true, \"maxParallelItems\": 2}}
+                   \"loopOverPlan\": true, \"readOnly\": true, \"maxParallelItems\": 2, \"skillIds\": [\"step-skill\"]}}
                ]'::jsonb);
              CREATE FUNCTION with_repo() RETURNS trigger LANGUAGE plpgsql AS $f$
                BEGIN NEW.metadata = coalesce(NEW.metadata, '{{}}'::jsonb) || jsonb_build_object('repoPath', '{}'); RETURN NEW; END $f$;
@@ -1222,6 +1287,7 @@ async fn a_lane_gets_the_workspace_instructions() {
             "{sent}"
         );
         assert!(sent.contains("Answer in Dutch."), "{sent}");
+        assert_eq!(sent.matches("STEP-SKILL-TEXT").count(), 1, "{sent}");
     }
     let items: Vec<Value> = chats
         .into_iter()

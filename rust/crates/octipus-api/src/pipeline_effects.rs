@@ -519,11 +519,6 @@ impl NativeEffects {
             ));
         }
         specs.extend(worker_global_tools(&caps).iter().map(CatalogTool::spec));
-        if !spec.skill_ids.is_empty() {
-            // ponytail: Node loads declared skills in full (`buildRequiredSkillsPrompt`);
-            // not ported, the worker sees them through `get_skill`.
-            tracing::warn!(pipeline_id = run.pipeline_id, stage = run.name, skills = ?spec.skill_ids, "Stage skills are not loaded in full natively");
-        }
         // #32: snapshots and evidence look at the run's repository; without
         // one, at the folder the stage's tools start in.
         let repo =
@@ -552,6 +547,12 @@ impl NativeEffects {
             Ok(instructions) => role.system.clone() + &instructions,
             Err(e) => return failed(e),
         };
+        let system =
+            match crate::selected_skills::block(&state, &o.user, &o.session, &spec.skill_ids).await
+            {
+                Ok(skills) => system + &skills,
+                Err(e) => return failed(e),
+            };
         let topic = role.topic.clone();
         let Ok(handle) = host
             .spawn(SpawnOptions {

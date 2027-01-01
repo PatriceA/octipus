@@ -1893,7 +1893,14 @@ impl RunHost for Host {
         let (role, native) = (role.to_owned(), native_prefix.map(str::to_owned));
         Box::pin(async move {
             let state = self.state.upgrade().ok_or("front shut down")?;
-            crate::skill_tools::role_skill_index(&state, &self.user, &role, native.as_deref()).await
+            crate::skill_tools::role_skill_index(
+                &state,
+                &self.user,
+                self.workspace.as_deref(),
+                &role,
+                native.as_deref(),
+            )
+            .await
         })
     }
     fn plugin_sections(&self, role: &str) -> BoxFuture<'_, Vec<String>> {

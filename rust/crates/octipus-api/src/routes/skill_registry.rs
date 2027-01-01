@@ -116,6 +116,16 @@ impl Snapshot {
         }
     }
 
+    /// Whoever switched one of these on is told again when it goes the next
+    /// time, also when none of their agents ran meanwhile.
+    async fn say_back(&self, native: &Native) {
+        let ids: Vec<String> = self.aliases.keys().cloned().collect();
+        if let Err(err) = crate::selected_skills::back(&native.db, &ids, None).await {
+            // The next agent that finds the skill notes it as well.
+            tracing::warn!(%err, "[skills] could not note which selected skills are back");
+        }
+    }
+
     /// `external.get(id)`.
     pub(crate) fn get(&self, id: &str) -> Option<&ExternalSkill> {
         self.skills.iter().find(|s| s.id == id)
@@ -174,6 +184,7 @@ impl Registry {
         }
         // `loadExternal` (not strict): a failed discovery is an empty snapshot.
         let s = Arc::new(load_off_thread(native).await.unwrap_or_default());
+        s.say_back(native).await;
         *slot = Some(Arc::clone(&s));
         s
     }
@@ -183,7 +194,9 @@ impl Registry {
         let Some(s) = load_off_thread(native).await else {
             return false;
         };
-        *self.snapshot.write().await = Some(Arc::new(s));
+        let s = Arc::new(s);
+        *self.snapshot.write().await = Some(Arc::clone(&s));
+        s.say_back(native).await;
         true
     }
 

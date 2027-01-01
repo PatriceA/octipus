@@ -7,7 +7,7 @@ import { openProject, threadList } from './fixtures/threads';
 
 const shown = {
   workspaceId: 'ws-solar', name: 'Solar map', digest: 'first',
-  counts: [{ kind: 'chats', count: 12 }, { kind: 'notes', count: 1 }, { kind: 'memoryFacts', count: 1234 }, { kind: 'recordsElsewhere', count: 1 }, { kind: 'worktrees', count: 3 }, { kind: 'hats', count: 2 }],
+  counts: [{ kind: 'chats', count: 12 }, { kind: 'notes', count: 1 }, { kind: 'memoryFacts', count: 1234 }, { kind: 'skills', count: 1 }, { kind: 'skillProposals', count: 2 }, { kind: 'recordsElsewhere', count: 1 }, { kind: 'worktrees', count: 3 }, { kind: 'hats', count: 2 }],
   files: { count: 40, bytes: 1_572_864, complete: false },
   stays: [
     { kind: 'global_entries', count: 1 }, { kind: 'repository', label: '/home/me/projects/solar' }, { kind: 'shared_folder', label: '/data/default' }, { kind: 'worktree', label: '/home/me/worktrees/solar-1' },
@@ -78,7 +78,7 @@ for (const [device, viewport] of [['desktop', { width: 1280, height: 800 }], ['s
       await open(page);
       await expect(dialog(page)).toContainText('This cannot be undone.');
       await expect(items(page, 'What is deleted')).toHaveText([
-        '12 chats with their messages', '1 note', '1,234 remembered facts', '1 record of its types that is filed elsewhere', '3 worktrees, also the files in them that Git ignores', '2 other entries (hats)',
+        '12 chats with their messages', '1 note', '1,234 remembered facts', '1 skill', '2 skill suggestions', '1 record of its types that is filed elsewhere', '3 worktrees, also the files in them that Git ignores', '2 other entries (hats)',
         'More than 40 files (1.5 MB) that Octipus keeps for it', 'Uploads and tool results of its chats, also those inside your repositories',
         /^Messages, mail and automatic runs that still arrive/, 'Its name, settings and instructions',
       ]);

@@ -2168,3 +2168,50 @@ async fn dark_admin_rest_boundaries_preserve_state_and_audits() {
     pool.close().await;
     drop(pg);
 }
+
+/// Who leaves an organization by SCIM loses the choices of its skills and is
+/// told, as when an administrator removes them.
+#[tokio::test]
+async fn scim_takes_the_choices_of_the_organizations_skills_along() {
+    let (pg, _url, pool) = common::start_pg().await;
+    seed(&pool).await;
+    exec(
+        &pool,
+        &format!(
+            "INSERT INTO skills (id, name, description, org_id) VALUES ('ours', 'Ours', 'd', '{ORG}'), ('theirs', 'Theirs', 'd', '{OTHER_ORG}');
+             INSERT INTO skill_selections (user_id, skill_id, mode) VALUES
+               ('{CAROL}', 'ours', 'always'), ('{CAROL}', 'theirs', 'always'), ('{ALICE}', 'ours', 'always');"
+        ),
+    )
+    .await;
+    let (app, _) = app(&pool, &["scim"]);
+    let uri = format!("/api/scim/v2/Users/{CAROL}");
+    let (status, body) = call(&app, "DELETE", &uri, TOKEN, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let left: Vec<(String, String)> =
+        sqlx::query_as("SELECT user_id, skill_id FROM skill_selections ORDER BY 2")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        left,
+        [
+            (ALICE.to_owned(), "ours".to_owned()),
+            (CAROL.to_owned(), "theirs".to_owned())
+        ]
+    );
+    let told: Vec<(String, String)> =
+        sqlx::query_as("SELECT user_id::text, title FROM notifications")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        told,
+        [(
+            CAROL.to_owned(),
+            "The skill \"Ours\" is no longer available to you".to_owned()
+        )]
+    );
+    pool.close().await;
+    drop(pg);
+}

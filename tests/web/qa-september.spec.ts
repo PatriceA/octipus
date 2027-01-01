@@ -3,8 +3,8 @@ import { json } from './fixtures/api-stubs';
 
 test('mounted skills reload only on click and retain the list on reload failure', async ({ authenticatedPage: page }) => {
   let scans = 0;
-  await page.route('**/api/skills', route => json(route, 200, { skills: [{ id: 'external:sample', name: 'Sample mounted skill',
-    description: scans ? 'Updated instructions' : 'Original instructions', category: 'general', content: '',
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [{ id: 'external:sample', name: 'Sample mounted skill',
+    description: scans ? 'Updated instructions' : 'Original instructions', category: 'general', content: '', workspaceId: null,
     principles: [], frameworks: [], bestPractices: [], antiPatterns: [], mounted: true, isSystem: true }] }));
   await page.route('**/api/skills/reload-mounted', route => {
     scans++;
@@ -51,8 +51,8 @@ test('Tools links to the sole MCP permission editor', async ({ authenticatedPage
 
 test('mounted skills expose role assignment without editing source files', async ({ authenticatedPage: page }) => {
   const id = 'external:claude-user:pdf:SKILL';
-  await page.route('**/api/skills', route => json(route, 200, { skills: [{ id, name: 'Mounted PDF', description: 'Read PDF documents',
-    category: 'general', content: 'Read it', principles: [], bestPractices: [], antiPatterns: [], frameworks: [], mounted: true, isSystem: true, canEdit: false }] }));
+  await page.route(/\/api\/skills(\?.*)?$/, route => json(route, 200, { skills: [{ id, name: 'Mounted PDF', description: 'Read PDF documents',
+    category: 'general', content: 'Read it', workspaceId: null, principles: [], bestPractices: [], antiPatterns: [], frameworks: [], mounted: true, isSystem: true, canEdit: false }] }));
   await page.route('**/api/roles', route => json(route, 200, { roles: [{ role: 'coding', displayName: 'Coding' }] }));
   let assignment: unknown;
   await page.route('**/api/skills/topics**', route => {

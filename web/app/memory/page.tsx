@@ -3,9 +3,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Loader2, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
+import { AppliesTo } from '@/components/applies-to';
 import { PageHeader } from '@/components/ui/page-header';
 import { api } from '@/lib/api';
-import { useWorkspace, useWorkspaceId } from '@/lib/workspace-context';
+import { useWorkspaceId } from '@/lib/workspace-context';
 
 interface MemoryRow {
   id: string;
@@ -39,9 +40,7 @@ const FACT_TYPES = ['preference', 'profile', 'relationship', 'skill_observation'
 
 export default function MemoryPage() {
   const workspaceId = useWorkspaceId();
-  const { workspaces } = useWorkspace();
   const qc = useQueryClient();
-  const where = (id: string | null) => id === null ? 'All workspaces' : id === workspaceId ? 'This workspace' : `Only in ${workspaces.find(own => own.id === id)?.name ?? 'another workspace'}`;
   const [includeHistory, setIncludeHistory] = useState(false);
   const [factType, setFactType] = useState<string>('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -127,8 +126,7 @@ export default function MemoryPage() {
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-on-surface-variant mb-2">
                     <span className="bg-surface-container-high px-2 py-1 rounded-full capitalize">{m.factType.replaceAll('_', ' ')}</span>
-                    {m.workspaceId !== undefined && <span className="border border-outline-variant px-2 py-0.5 rounded-full"
-                      title={m.workspaceId === null ? 'Used in every workspace' : 'Used only in this one workspace'}>{where(m.workspaceId)}</span>}
+                    {m.workspaceId !== undefined && <AppliesTo id={m.workspaceId} />}
                     {m.status === 'tentative' && <span title="Said once">Tentative</span>}
                     {isSuperseded && <span className="border border-warning/60 px-1.5 rounded-xs text-warning">superseded</span>}
                     {isExpired && (

@@ -2378,6 +2378,10 @@ async fn run_worker(
         Ok(instructions) => system + &instructions,
         Err(e) => return refused(e),
     };
+    let system = match crate::selected_skills::block(state, user, session, &[]).await {
+        Ok(skills) => system + &skills,
+        Err(e) => return refused(e),
+    };
     // ponytail: Node lists the role's registered tool ids from ROLE_CONFIGS
     // and composes persona, critical rules and skills into the prompt; here
     // the `roles` row's ids and template.

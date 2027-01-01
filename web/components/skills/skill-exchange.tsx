@@ -79,7 +79,7 @@ export function ExportSkillsDialog({ skills, onClose }: { skills: ExportableSkil
     setBusy(true);
     try {
       const ids = exportable.filter((s) => chosen.has(s.id)).map((s) => s.id);
-      const result = await api.get<SkillBundleExport>(`/skills/exchange/export?ids=${ids.map(encodeURIComponent).join(',')}`);
+      const result = await api.get<SkillBundleExport>(`/skills/exchange/export?ids=${ids.map(encodeURIComponent).join(',')}&allWorkspaces=true`);
       const blob = new Blob([`${JSON.stringify(result.bundle, null, 2)}\n`], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
