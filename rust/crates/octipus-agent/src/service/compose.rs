@@ -1912,13 +1912,14 @@ mod tests {
     fn the_catalog_matches_nodes_root_turn() {
         // runRootAgent's lite lazy path: 142 role tools, list_tools /
         // describe_tool, 8 meta-tools, capabilities. And propose_schedule,
-        // companion__start_thread and the private vault draft tool.
-        assert_eq!(registered_root_tools(true, &[]).len(), 156);
+        // companion__start_thread, the private vault draft tool, and the
+        // standalone browser and visual analysis tools.
+        assert_eq!(registered_root_tools(true, &[]).len(), 176);
         // 26-mcp-tools enables artifacts, people, inbox and channels: Node
         // then counts 186 (19 + 8 + 0 + 6 module tools more).
         let on = ["artifacts", "people", "inbox", "channels"];
-        assert_eq!(registered_root_tools(true, &on).len(), 189);
-        // Every module's tools: 198 role tools.
+        assert_eq!(registered_root_tools(true, &on).len(), 209);
+        // Every module's tools, plus the 20 standalone browser and visual tools.
         let all = [
             "artifacts",
             "business",
@@ -1931,7 +1932,7 @@ mod tests {
             "scan-folders",
             "voice",
         ];
-        assert_eq!(registered_root_tools(true, &all).len(), 212);
+        assert_eq!(registered_root_tools(true, &all).len(), 232);
         // Module tools are scriptable: they never change what is advertised.
         assert_eq!(
             advertised_root_tools(&registered_root_tools(true, &all), &[]).len(),

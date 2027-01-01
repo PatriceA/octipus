@@ -924,11 +924,120 @@ fn rust_matches_the_recorded_fixture() {
     if in_private_network("rust_matches_the_recorded_fixture") {
         return;
     }
-    let ops = ops();
+    let mut ops = ops();
+    // These are reference captures of the explicitly rendered browser path.
+    for op in &mut ops {
+        if op["tool"] == "fetch_page" {
+            op["args"]["render"] = json!(true);
+        }
+    }
     let want: Value =
         serde_json::from_str(&std::fs::read_to_string(recorded_path()).unwrap()).unwrap();
     until_same(|| {
         let dir = tempfile::tempdir().unwrap();
         differences(&ops, &want, &rust(&ops, dir.path()))
     });
+}
+
+fn without_chromium(dir: &Path, endpoint: String) -> WebSearch<Host> {
+    let browser = Browser::new(
+        BrowserConfig {
+            chromium: dir.join("no-browser"),
+            args: Vec::new(),
+            idle: octipus_tools::browser::BROWSER_IDLE,
+            workspace: WorkspaceConfig {
+                root_path: dir.to_string_lossy().into_owned(),
+                additional_paths: vec![],
+                session_folders: true,
+            },
+        },
+        Host,
+    );
+    WebSearch::new(
+        WebSearchConfig {
+            searxng_url: endpoint,
+            searxng_engines: None,
+        },
+        Arc::new(browser),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn native_read_and_optional_search_work_without_a_browser() {
+    let fixture = Fixture::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = format!("http://site.test:{}", fixture.port);
+    let group = without_chromium(dir.path(), format!("http://127.0.0.1:{}", fixture.port))
+        .with_egress(Arc::new(TestPolicy(
+            json!({"rules":[{"action":"deny","host":"denied.test"}]}),
+        )));
+    let (results, batch) = tokio::task::spawn_blocking(move || {
+        let ctx = ToolContext::default();
+        let run =
+            |tool: &str, args: Value| group.run(tool, args.as_object().unwrap(), &ctx).unwrap();
+        (
+            run("search", json!({"query":"documentation","max_results":2})),
+            run(
+                "fetch_page",
+                json!({"url":format!("{root}/article"),"additional_urls":[
+            format!("{root}/redirect?to=http://denied.test:{}/article",fixture.port),
+            "http://127.0.0.2/private",
+            format!("{root}/long")
+        ],"max_length":120}),
+            ),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(results["resultCount"], 2);
+    let pages = batch["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 4);
+    assert_eq!(pages[0]["title"], "Article", "{batch}");
+    assert_eq!(pages[0]["extraction"], "http");
+    assert!(
+        pages[1]["error"].as_str().unwrap().contains("denied.test"),
+        "{batch}"
+    );
+    assert!(pages[2]["error"].is_string());
+    assert_eq!(pages[3]["source"], 4);
+    assert_eq!(pages[3]["textLength"], 120);
+    assert_eq!(pages[3]["truncated"], true);
+}
+
+/// Opt-in external smoke check, independent of server configuration and browser caches.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "uses public internet"]
+async fn live_native_search_without_docker_or_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let group = without_chromium(dir.path(), String::new());
+    tokio::task::spawn_blocking(move || {
+        let ctx = ToolContext::default();
+        let result = group
+            .run(
+                "search",
+                json!({"query":"Rust programming language documentation"})
+                    .as_object()
+                    .unwrap(),
+                &ctx,
+            )
+            .unwrap();
+        eprintln!(
+            "provider={} count={}",
+            result["method"], result["resultCount"]
+        );
+        assert!(result["resultCount"].as_u64().unwrap() > 0);
+        let page = group
+            .run(
+                "fetch_page",
+                json!({"url":"https://docs.python.org/3/library/pathlib.html"})
+                    .as_object()
+                    .unwrap(),
+                &ctx,
+            )
+            .unwrap();
+        assert_eq!(page["extraction"], "http");
+        assert!(page["title"].as_str().unwrap().contains("pathlib"));
+    })
+    .await
+    .unwrap();
 }

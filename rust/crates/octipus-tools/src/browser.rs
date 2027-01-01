@@ -41,7 +41,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use chromiumoxide::Page;
-use chromiumoxide::cdp::browser_protocol::browser::BrowserContextId;
+use chromiumoxide::cdp::browser_protocol::browser::{
+    BrowserContextId, SetDownloadBehaviorBehavior, SetDownloadBehaviorParams,
+};
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, InsertTextParams,
 };
@@ -51,7 +53,7 @@ use chromiumoxide::cdp::browser_protocol::page::{
     Viewport as Clip,
 };
 use chromiumoxide::cdp::browser_protocol::target::{
-    CreateBrowserContextParams, CreateTargetParams,
+    CreateBrowserContextParams, CreateTargetParams, GetTargetsParams,
 };
 use chromiumoxide::cdp::js_protocol::runtime::{
     CallArgument, CallFunctionOnParams, EvaluateParams, ExceptionDetails,
@@ -66,7 +68,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::credential_redaction::redact_credential_data;
-use crate::egress_proxy::{self, EGRESS_REFUSED_HEADER, EgressProxy, ProxyOptions};
+use crate::egress_proxy::{self, EGRESS_REFUSED_HEADER, EgressProxy};
 use crate::git::{EgressJudge, EgressTarget, egress_denied, js_string};
 use crate::permissions::{Level, Permission};
 use crate::tool_media::{TOOL_MEDIA_KEY, keep_tool_image};
@@ -165,7 +167,7 @@ const PAGE_QUESTIONS: [(&str, &str); 3] = [
 /// Where the Chromium is and how it runs.
 #[derive(Debug, Clone)]
 pub struct BrowserConfig {
-    /// The Chromium binary (Node: Playwright's `chromium.executablePath()`).
+    /// The Chromium or Google Chrome executable.
     pub chromium: PathBuf,
     /// Extra launch arguments after [`BROWSER_HARDENING_ARGS`].
     pub args: Vec<String>,
@@ -308,14 +310,13 @@ impl<H: BrowserHost> Browser<H> {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let mut state = self.state.lock().await;
-        let owner = owner(ctx);
-        // The wrapper of `registerTool`: which context the call touches.
-        let page_id = args.get("pageId").and_then(Value::as_str);
-        let context = if let Some(id) = page_id.filter(|id| state.pages.contains_key(*id)) {
-            Some(self.get_page(&mut state, id, ctx)?.context)
-        } else if truthy(args.get("contextId")) {
-            let key = format!("{owner}:{}", js_string(&args["contextId"]));
-            state.named.get(&key).copied()
+        let page_id = args.get("pageId").map(js_string).unwrap_or_default();
+        // Open uses only the named context. Every other handler resolves
+        // the page ID with the same coercion used at the call boundary.
+        let context = if name == "open" {
+            named_context_key(args, ctx).and_then(|key| state.named.get(&key).copied())
+        } else if state.pages.contains_key(&page_id) {
+            Some(self.get_page(&mut state, &page_id, ctx)?.context)
         } else {
             None
         };
@@ -331,7 +332,10 @@ impl<H: BrowserHost> Browser<H> {
                 ));
             }
         }
-        let result = self.handle(&mut state, name, args, ctx).await.map_err(|e| {
+        let prior_mask = context
+            .and_then(|c| state.contexts.get(&c))
+            .and_then(|c| c.protected.clone());
+        let result = self.handle(&mut state, name, &page_id, args, ctx).await.map_err(|e| {
             // A call cut short by Chromium exiting names the exit, not the
             // dropped CDP channel (Playwright's "Target … closed").
             match state.chromium.as_ref().and_then(Running::exited) {
@@ -343,7 +347,8 @@ impl<H: BrowserHost> Browser<H> {
         });
         let mask = context
             .and_then(|c| state.contexts.get(&c))
-            .and_then(|c| c.protected.clone());
+            .and_then(|c| c.protected.clone())
+            .or(prior_mask);
         match (result, mask) {
             (Ok(v), Some(mask)) => Ok(redact_credential_data(&v, &mask)),
             (Ok(v), None) => Ok(v),
@@ -359,29 +364,29 @@ impl<H: BrowserHost> Browser<H> {
         &self,
         state: &mut State,
         name: &str,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let page_id = || args.get("pageId").map(js_string).unwrap_or_default();
         let s = |k: &str| args.get(k).map(js_string).unwrap_or_default();
         match name {
-            "fill_login" => self.fill_login(state, args, ctx).await,
+            "fill_login" => self.fill_login(state, page_id, args, ctx).await,
             "open" => self.open(state, args, ctx).await,
-            "navigate" => self.navigate(state, args, ctx).await,
+            "navigate" => self.navigate(state, page_id, args, ctx).await,
+            "list_tabs" => self.list_tabs(state, page_id, ctx).await,
             "close" => {
-                let id = page_id();
-                if state.pages.contains_key(&id) {
-                    self.get_page(state, &id, ctx)?;
-                    if let Some(open) = state.pages.remove(&id) {
+                if state.pages.contains_key(page_id) {
+                    self.get_page(state, page_id, ctx)?;
+                    if let Some(open) = state.pages.remove(page_id) {
                         self.close_page(state, open).await.map_err(failed)?;
                     }
                 }
                 Ok(json!({ "closed": args.get("pageId") }))
             }
             _ => {
-                let id = page_id();
-                let page = self.get_page(state, &id, ctx)?.page.clone();
+                let page = self.get_page(state, page_id, ctx)?.page.clone();
                 match name {
+                    "observe" => injected::observe(&page).await,
                     "click" => {
                         let sel = s("selector");
                         pointer(
@@ -392,7 +397,9 @@ impl<H: BrowserHost> Browser<H> {
                             "page.click",
                         )
                         .await?;
-                        Ok(json!({ "clicked": args.get("selector"), "url": url_of(&page).await? }))
+                        Ok(
+                            json!({ "clicked": args.get("selector"), "url": displayed_url_of(&page).await? }),
+                        )
                     }
                     "type" => {
                         let sel = s("selector");
@@ -553,7 +560,7 @@ impl<H: BrowserHost> Browser<H> {
                         Ok(json!({
                             "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
                             "size": bytes.len(),
-                            "url": url_of(&page).await?,
+                            "url": displayed_url_of(&page).await?,
                         }))
                     }
                     other => Ok(json!({ "error": format!("Tool '{ID}__{other}' not found") })),
@@ -565,16 +572,16 @@ impl<H: BrowserHost> Browser<H> {
     async fn fill_login(
         &self,
         state: &mut State,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let id = args.get("pageId").map(js_string).unwrap_or_default();
-        if ctx.in_space || !state.pages.contains_key(&id) {
+        if ctx.in_space || !state.pages.contains_key(page_id) {
             return Err(failed(
                 "A private browser page owned by this user is required".into(),
             ));
         }
-        let open = self.get_page(state, &id, ctx)?;
+        let open = self.get_page(state, page_id, ctx)?;
         let (page, cid) = (open.page.clone(), open.context);
         if state.contexts.get(&cid).is_some_and(|c| c.scripted) {
             return Err(failed(
@@ -655,9 +662,9 @@ impl<H: BrowserHost> Browser<H> {
         if let Some(reason) = self.guard_url(&url, ctx).await? {
             return Ok(json!({ "error": format!("URL blocked: {reason}") }));
         }
-        let key = truthy(args.get("contextId"))
-            .then(|| format!("{}:{}", owner(ctx), js_string(&args["contextId"])));
-        let (page, cid) = self.page_in(state, key, ctx).await?;
+        let (page, cid) = self
+            .page_in(state, named_context_key(args, ctx), ctx)
+            .await?;
         let judged = state.contexts.get(&cid).is_some_and(|c| c.judged.is_some());
         let blocked = match judge_navigation(
             &page,
@@ -687,14 +694,96 @@ impl<H: BrowserHost> Browser<H> {
                 owner: owner(ctx),
             },
         );
-        let mut out = json!({ "pageId": page_id, "url": url_of(&page).await?, "title": title_of(&page).await? });
+        let mut out = json!({ "pageId": page_id, "url": displayed_url_of(&page).await?, "title": title_of(&page).await? });
         self.add_hints(state, cid, &page, ctx, &mut out).await;
         Ok(out)
+    }
+
+    /// Discover popups and other tabs in the same context. The supplied
+    /// page is checked before looking up any targets, and exposed IDs never
+    /// cross the browser context's owner or egress subject.
+    async fn list_tabs(
+        &self,
+        state: &mut State,
+        page_id: &str,
+        ctx: &ToolContext,
+    ) -> Result<Value, ToolError> {
+        let open = self.get_page(state, page_id, ctx)?;
+        let cid = open.context;
+        let owner = open.owner.clone();
+        let context_id = state
+            .contexts
+            .get(&cid)
+            .ok_or_else(|| failed("Browser context no longer exists".into()))?
+            .cdp
+            .clone();
+        let browser = &state
+            .chromium
+            .as_ref()
+            .ok_or_else(|| failed("Headless browser is not running".into()))?
+            .browser;
+        let targets = browser
+            .execute(GetTargetsParams::default())
+            .await
+            .map_err(|err| failed(err.to_string()))?
+            .result
+            .target_infos;
+        let mut tabs = Vec::new();
+        let mut live_targets = std::collections::HashSet::new();
+        for target in targets.into_iter().filter(|target| {
+            target.r#type == "page"
+                && target.subtype.is_none()
+                && target.browser_context_id.as_ref() == Some(&context_id)
+        }) {
+            live_targets.insert(target.target_id.clone());
+            if target.url != "about:blank" && self.guard_url(&target.url, ctx).await?.is_some() {
+                continue;
+            }
+            let existing = state.pages.iter().find(|(_, open)| {
+                open.context == cid && open.page.target_id() == &target.target_id
+            });
+            let id = if let Some((id, _)) = existing {
+                id.clone()
+            } else {
+                let page = match browser.get_page(target.target_id).await {
+                    Ok(page) => page,
+                    Err(CdpError::NotFound) => {
+                        tracing::debug!("Browser popup closed or is still initializing");
+                        continue;
+                    }
+                    Err(err) => return Err(failed(err.to_string())),
+                };
+                let id = generate_page_id();
+                state.pages.insert(
+                    id.clone(),
+                    OpenPage {
+                        page,
+                        context: cid,
+                        owner: owner.clone(),
+                    },
+                );
+                id
+            };
+            let url = display_url(&target.url);
+            // While loading, Chromium can title a tab with only part of
+            // the callback URL. Do not copy that provisional title.
+            let title = if url == target.url {
+                &target.title
+            } else {
+                &url
+            };
+            tabs.push(json!({ "pageId": id, "url": url, "title": title }));
+        }
+        state
+            .pages
+            .retain(|_, open| open.context != cid || live_targets.contains(open.page.target_id()));
+        Ok(json!({ "tabs": tabs }))
     }
 
     async fn navigate(
         &self,
         state: &mut State,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
@@ -702,8 +791,7 @@ impl<H: BrowserHost> Browser<H> {
         if let Some(reason) = self.guard_url(&url, ctx).await? {
             return Ok(json!({ "error": format!("URL blocked: {reason}") }));
         }
-        let id = args.get("pageId").map(js_string).unwrap_or_default();
-        let open = self.get_page(state, &id, ctx)?;
+        let open = self.get_page(state, page_id, ctx)?;
         let (page, cid) = (open.page.clone(), open.context);
         let judged = state.contexts.get(&cid).is_some_and(|c| c.judged.is_some());
         let leave = |p: Page| async move {
@@ -729,8 +817,7 @@ impl<H: BrowserHost> Browser<H> {
                 Ok(json!({ "error": format!("URL blocked: {reason}") }))
             }
             Ok(None) => {
-                let mut out =
-                    json!({ "url": url_of(&page).await?, "title": title_of(&page).await? });
+                let mut out = json!({ "url": displayed_url_of(&page).await?, "title": title_of(&page).await? });
                 self.add_hints(state, cid, &page, ctx, &mut out).await;
                 Ok(out)
             }
@@ -756,7 +843,7 @@ impl<H: BrowserHost> Browser<H> {
         if !self.host.decision_model_bound().await {
             return;
         }
-        let url = url_of(page).await.unwrap_or_default();
+        let url = displayed_url_of(page).await.unwrap_or_default();
         let title = title_of(page).await.unwrap_or_default();
         let text = js(
             page,
@@ -827,7 +914,7 @@ impl<H: BrowserHost> Browser<H> {
         } else {
             capture(page, None, false).await?
         };
-        let url = url_of(page).await?;
+        let url = displayed_url_of(page).await?;
         let Some((path, media)) =
             keep_tool_image(&self.config.workspace, ctx, &bytes, "screenshots")?
         else {
@@ -920,7 +1007,7 @@ impl<H: BrowserHost> Browser<H> {
         }
     }
 
-    /// Playwright's `Executable doesn't exist`: no Chromium to launch.
+    /// Whether a Chromium executable has been configured.
     pub(crate) fn chromium_missing(&self) -> bool {
         !self.config.chromium.is_file()
     }
@@ -943,19 +1030,19 @@ impl<H: BrowserHost> Browser<H> {
         // Under an active policy the context is routed through its own proxy.
         let proxy = match egress {
             Some(judge) => {
-                let (judge, cctx, host) = (judge.clone(), ctx.clone(), self.host.clone());
-                let options = ProxyOptions {
-                    decide: Arc::new(move |t: &EgressTarget| judge.refuses(&cctx, t)),
-                    resolve: Arc::new(move |name: String| {
-                        let host = host.clone();
-                        Box::pin(async move { host.resolve(name).await })
-                    }),
-                    is_private: self.host.private_ip(),
-                };
+                let host = self.host.clone();
                 Some(
-                    egress_proxy::start(options)
-                        .await
-                        .map_err(|e| failed(e.to_string()))?,
+                    egress_proxy::start_browser(
+                        Arc::new(move |name: String| {
+                            let host = host.clone();
+                            Box::pin(async move { host.resolve(name).await })
+                        }),
+                        self.host.private_ip(),
+                        Arc::clone(judge),
+                        ctx.clone(),
+                    )
+                    .await
+                    .map_err(|e| failed(e.to_string()))?,
                 )
             }
             None => None,
@@ -974,6 +1061,16 @@ impl<H: BrowserHost> Browser<H> {
             .create_browser_context(params)
             .await
             .map_err(|e| failed(e.to_string()))?;
+        let mut downloads = SetDownloadBehaviorParams::new(SetDownloadBehaviorBehavior::Deny);
+        downloads.browser_context_id = Some(cdp.clone());
+        if let Err(err) = running.browser.execute(downloads).await {
+            if let Err(cleanup) = running.browser.dispose_browser_context(cdp).await {
+                tracing::warn!(%cleanup, "Closing browser context after download guard failed");
+            }
+            return Err(failed(format!(
+                "Could not disable browser downloads: {err}"
+            )));
+        }
         state.next += 1;
         let cid = state.next;
         state.contexts.insert(
@@ -1025,7 +1122,12 @@ impl<H: BrowserHost> Browser<H> {
 
     async fn close_page(&self, state: &mut State, open: OpenPage) -> Result<(), String> {
         let closed = open.page.close().await.map_err(|e| e.to_string());
-        if state.contexts.get(&open.context).is_some_and(|c| c.own) {
+        if state.contexts.get(&open.context).is_some_and(|c| c.own)
+            && !state
+                .pages
+                .values()
+                .any(|page| page.context == open.context)
+        {
             self.drop_context(state, open.context).await;
         }
         closed
@@ -1057,29 +1159,16 @@ impl<H: BrowserHost> Browser<H> {
                 dead.idle.abort();
             }
         }
+        if self.chromium_missing() {
+            return Err(failed(
+                "Chromium or Google Chrome was not found. Install one on the server or set OCTIPUS_CHROMIUM_PATH.".into(),
+            ));
+        }
         let profile = tempfile::Builder::new()
             .prefix("octipus-chromium-")
             .tempdir()
             .map_err(|e| failed(e.to_string()))?;
-        let args: Vec<String> = PLAYWRIGHT_CHROMIUM_ARGS
-            .iter()
-            .chain(&BROWSER_HARDENING_ARGS)
-            .map(|a| (*a).to_owned())
-            .chain(self.config.args.iter().cloned())
-            .map(|a| a.trim_start_matches("--").to_owned())
-            .collect();
-        let launch = chromiumoxide::BrowserConfig::builder()
-            .chrome_executable(&self.config.chromium)
-            .new_headless_mode()
-            .disable_default_args()
-            .user_data_dir(profile.path())
-            .viewport(Viewport {
-                width: 1280,
-                height: 720,
-                ..Viewport::default()
-            })
-            .request_timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
-            .args(args)
+        let launch = chromium_launch(&self.config.chromium, profile.path(), &self.config.args)
             .build()
             .map_err(failed)?;
         let (mut browser, mut handler) = chromiumoxide::Browser::launch(launch)
@@ -1127,6 +1216,77 @@ impl<H: BrowserHost> Browser<H> {
         });
         Ok(())
     }
+}
+
+/// The launch configuration shared by the tool and the capability probe.
+fn chromium_launch(
+    chromium: &std::path::Path,
+    profile: &std::path::Path,
+    extra_args: &[String],
+) -> chromiumoxide::browser::BrowserConfigBuilder {
+    let args: Vec<String> = PLAYWRIGHT_CHROMIUM_ARGS
+        .iter()
+        .chain(&BROWSER_HARDENING_ARGS)
+        .map(|a| (*a).to_owned())
+        .chain(extra_args.iter().cloned())
+        .map(|a| a.trim_start_matches("--").to_owned())
+        .collect();
+    chromiumoxide::BrowserConfig::builder()
+        .chrome_executable(chromium)
+        .new_headless_mode()
+        .disable_default_args()
+        .user_data_dir(profile)
+        .viewport(Viewport {
+            width: 1280,
+            height: 720,
+            ..Viewport::default()
+        })
+        .request_timeout(Duration::from_millis(DEFAULT_TIMEOUT_MS))
+        .args(args)
+}
+
+/// Launch sandboxed Chromium and execute JavaScript in a local page.
+///
+/// # Errors
+///
+/// Returns the launch diagnostic or an error if the `DevTools` connection or
+/// renderer fails.
+pub async fn probe_chromium(chromium: &std::path::Path) -> Result<(), String> {
+    let profile = tempfile::Builder::new()
+        .prefix("octipus-chromium-probe-")
+        .tempdir()
+        .map_err(|err| err.to_string())?;
+    let timeout = Duration::from_secs(5);
+    // This local probe has no reason to make external requests.
+    let config = chromium_launch(
+        chromium,
+        profile.path(),
+        &["--proxy-server=http://127.0.0.1:9".into()],
+    )
+    .launch_timeout(timeout)
+    .request_timeout(timeout)
+    .build()?;
+    let (mut browser, mut handler) = chromiumoxide::Browser::launch(config)
+        .await
+        .map_err(|err| err.to_string())?;
+    let handler = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+        while let Some(event) = handler.next().await {
+            if let Err(err) = event {
+                tracing::debug!(%err, "Headless browser probe connection event failed");
+            }
+        }
+    }));
+    let outcome = tokio::time::timeout(timeout, async {
+        let page = browser.new_page("about:blank").await?;
+        page.evaluate("document.readyState").await?;
+        Ok::<(), chromiumoxide::error::CdpError>(())
+    })
+    .await;
+    close_browser(&mut browser).await;
+    drop(handler);
+    outcome
+        .map_err(|_| "Chromium renderer did not respond within 5 seconds".to_owned())?
+        .map_err(|err| err.to_string())
 }
 
 /// How often the handler task checks whether Chromium is still running.
@@ -1240,13 +1400,13 @@ impl<H: BrowserHost> ToolGroup for Browser<H> {
         const P: &[Permission] = &[
             Permission {
                 action: "navigate",
-                description: "Open and navigate to URLs in a headless Playwright browser",
+                description: "Open and navigate to URLs in a headless Chromium browser",
                 default_level: Level::Ask,
                 dangerous: false,
             },
             Permission {
                 action: "interact",
-                description: "Click buttons, fill forms, and type text on web pages via Playwright",
+                description: "Click buttons, fill forms, and type text on web pages via Chromium",
                 default_level: Level::Ask,
                 dangerous: false,
             },
@@ -1290,6 +1450,11 @@ fn owner(ctx: &ToolContext) -> String {
         ctx.workspace_id.as_deref().unwrap_or_default(),
         if ctx.in_space { "shared" } else { "private" }
     )
+}
+
+fn named_context_key(args: &Map<String, Value>, ctx: &ToolContext) -> Option<String> {
+    truthy(args.get("contextId"))
+        .then(|| format!("{}:{}", owner(ctx), js_string(&args["contextId"])))
 }
 
 /// `egressSubjectKey`: who a context was opened for.
@@ -1380,6 +1545,11 @@ pub(crate) async fn goto(
     url: &str,
     timeout_ms: u64,
 ) -> Result<Option<chromiumoxide::cdp::browser_protocol::network::Response>, String> {
+    // Chromium does not commit a new document when revisiting the same
+    // fragment. Waiting for a load event in this case would time out.
+    if url.contains('#') && url_of(page).await.is_ok_and(|current| current == url) {
+        return Ok(None);
+    }
     let mut responses = page
         .event_listener::<EventResponseReceived>()
         .await
@@ -1393,12 +1563,10 @@ pub(crate) async fn goto(
     .await
     {
         Err(_) | Ok(Err(CdpError::Timeout)) => return Err(timeout),
-        // Playwright names the URL as the parser wrote it.
         Ok(Err(other)) => {
-            return Err(format!(
-                "page.goto: {other} at {}",
-                url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
-            ));
+            let at = display_url(url);
+            let detail = other.to_string().replace(url, &at);
+            return Err(format!("page.goto: {detail} at {at}"));
         }
         Ok(Ok(_)) => {}
     }
@@ -1542,6 +1710,80 @@ pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
         .await
         .map(|v| v.as_str().unwrap_or_default().to_owned())
         .map_err(failed)
+}
+
+/// Keep callback credentials and URL user info out of tool results. The
+/// fragment is removed regardless of its format because it can be opaque.
+fn display_url(raw: &str) -> String {
+    let Ok(mut url) = url::Url::parse(raw) else {
+        return String::new();
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return if raw == "about:blank" {
+            raw.to_owned()
+        } else {
+            format!("{}:", url.scheme())
+        };
+    }
+    let _ = url.set_password(None);
+    let _ = url.set_username("");
+    url.set_fragment(None);
+    if let Some(query) = url.query() {
+        let safe = query
+            .split('&')
+            .filter(|pair| {
+                url::form_urlencoded::parse(pair.as_bytes())
+                    .next()
+                    .is_some_and(|(key, _)| !sensitive_query_key(&key))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        url.set_query((!safe.is_empty()).then_some(&safe));
+    }
+    url.into()
+}
+
+fn sensitive_query_key(key: &str) -> bool {
+    let key: String = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    key.contains("token")
+        || key.contains("password")
+        || key.contains("secret")
+        || key.ends_with("signature")
+        || key.ends_with("credential")
+        || matches!(
+            key.as_str(),
+            "apikey"
+                | "assertion"
+                | "auth"
+                | "authcode"
+                | "authorization"
+                | "authorizationcode"
+                | "code"
+                | "codeverifier"
+                | "key"
+                | "oauthverifier"
+                | "otp"
+                | "passcode"
+                | "passwd"
+                | "pwd"
+                | "relaystate"
+                | "samlrequest"
+                | "samlresponse"
+                | "session"
+                | "sessionid"
+                | "sid"
+                | "sig"
+                | "state"
+                | "ticket"
+        )
+}
+
+async fn displayed_url_of(page: &Page) -> Result<String, ToolError> {
+    url_of(page).await.map(|url| display_url(&url))
 }
 
 pub(crate) async fn title_of(page: &Page) -> Result<String, ToolError> {
@@ -1810,6 +2052,18 @@ fn handlers() -> Vec<Handler> {
             "navigate",
         ),
         h(
+            "list_tabs",
+            "List tabs in an owned browser context and get page IDs for newly opened tabs",
+            parameter_schema(&[page()]),
+            "navigate",
+        ),
+        h(
+            "observe",
+            "Observe accessible page elements and get references for selector-based actions",
+            parameter_schema(&[page()]),
+            "navigate",
+        ),
+        h(
             "click",
             "Click an element on the page",
             parameter_schema(&[
@@ -2023,6 +2277,99 @@ fn with_enum(mut schema: Value, prop: &str, values: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_display_url_omits_callback_credentials() {
+        assert_eq!(
+            display_url(
+                "https://user:pass@example.org/callback?tab=mine&%63ode=oauth-code&ID_Token=jwt&state=state&x-amz-signature=abc#access_token=secret"
+            ),
+            "https://example.org/callback?tab=mine"
+        );
+        assert_eq!(
+            display_url("https://example.org/path?query=one%20two&tag=1&tag=2#opaque-secret"),
+            "https://example.org/path?query=one%20two&tag=1&tag=2"
+        );
+        assert_eq!(display_url("about:blank"), "about:blank");
+        assert_eq!(display_url("data:text/html,private"), "data:");
+    }
+
+    #[tokio::test]
+    async fn chromium_probe_requires_an_operative_browser() {
+        assert!(
+            probe_chromium(std::path::Path::new("/bin/true"))
+                .await
+                .is_err()
+        );
+        if let Some(path) = std::env::var_os("OCTIPUS_TEST_CHROMIUM") {
+            assert_eq!(probe_chromium(std::path::Path::new(&path)).await, Ok(()));
+        }
+    }
+
+    #[tokio::test]
+    async fn chromium_observation_references_real_elements_without_field_values()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(chromium) = std::env::var_os("OCTIPUS_TEST_CHROMIUM") else {
+            return Ok(());
+        };
+        let profile = tempfile::tempdir()?;
+        let config =
+            chromium_launch(std::path::Path::new(&chromium), profile.path(), &[]).build()?;
+        let (mut browser, mut handler) = chromiumoxide::Browser::launch(config).await?;
+        let handler = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            while handler.next().await.is_some() {}
+        }));
+        let result = async {
+            let page = browser.new_page("about:blank").await?;
+            page.set_content(
+                r#"<label for="account">Account</label>
+                <input id="account" value="filled-account-value">
+                <label for="password">Password</label>
+                <input type="password" id="password" value="filled-password-value">
+                <button aria-label="filled-password-value">Other</button>
+                <button onclick="this.textContent = 'Clicked'">Continue</button>"#,
+            )
+            .await?;
+            let first = injected::observe(&page).await?;
+            let selector = first["elements"]
+                .as_array()
+                .and_then(|elements| {
+                    elements.iter().find(|element| {
+                        element["role"] == "button" && element["name"] == "Continue"
+                    })
+                })
+                .and_then(|button| button["selector"].as_str())
+                .ok_or("Continue button missing from observation")?;
+            pointer(
+                &page,
+                selector,
+                Pointer::Click,
+                &mut Mouse::default(),
+                "page.click",
+            )
+            .await?;
+            let second = injected::observe(&page).await?;
+            let expired = injected::element_value(
+                &page,
+                selector,
+                "el => el.textContent",
+                "locator.textContent",
+            )
+            .await;
+            Ok::<_, Box<dyn std::error::Error>>((first, second, expired))
+        }
+        .await;
+        close_browser(&mut browser).await;
+        drop(handler);
+        let (first, second, expired) = result?;
+        let first = first.to_string();
+        assert!(first.contains("Account"));
+        assert!(!first.contains("filled-account-value"));
+        assert!(!first.contains("filled-password-value"));
+        assert!(second.to_string().contains("Clicked"));
+        assert!(expired.is_err_and(|e| e.to_string().contains("reference expired")));
+        Ok(())
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]

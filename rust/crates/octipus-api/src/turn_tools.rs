@@ -6,10 +6,9 @@
 //! [`octipus_tools::middleware::dispatch`] (permissions, approvals, audit,
 //! recovery journal, run log):
 //!
-//! - `git`, `github`, `browser` under `security.egressPolicy` (judged as
-//!   their own tool), `imagegen` and `vision` with their downloads judged
-//!   (path `fetch`), `shell` as `/api/tools` builds it (its own judge); with
-//!   no active policy no judge is attached;
+//! - `git`, `github`, `imagegen`, `vision` and `shell` under the install's
+//!   egress policy when active; `browser`, `websearch` and `visual` also
+//!   proxy Chromium through the private-address guard without a policy;
 //! - `knowledge` with the install's embedding model (query and document
 //!   prefixes), the file indexer, the visible repositories, the session's
 //!   protection levels and the workspace;
@@ -51,6 +50,7 @@ use octipus_tools::documents::pg::Render;
 use octipus_tools::documents::{KnowledgeHit, PgDocuments};
 use octipus_tools::egress_policy::{self, EgressPolicy};
 use octipus_tools::format::model_text;
+use octipus_tools::git::{Denial, EgressJudge, EgressTarget};
 use octipus_tools::knowledge::{
     BatchEmbedding, FileIndexer, QueryEmbedding, RepoList, VisibleRepo,
 };
@@ -376,8 +376,14 @@ fn browser(
     host: &InstallHost,
     db: &PgPool,
 ) -> Arc<Browser<InstallHost>> {
+    let chromium = if crate::policy::current().browser_off {
+        std::path::PathBuf::new()
+    } else {
+        crate::routes::tool_registry::chromium_executable().unwrap_or_default()
+    };
     let key = format!(
-        "{}\u{0}{}",
+        "{}\u{0}{}\u{0}{}",
+        chromium.display(),
         workspace.root_path,
         policy
             .and_then(|p| serde_json::to_string(p).ok())
@@ -390,18 +396,19 @@ fn browser(
         return Arc::clone(group);
     }
     let config = BrowserConfig {
-        chromium: crate::routes::tool_registry::chromium_path(),
+        chromium,
         args: Vec::new(),
         idle: octipus_tools::browser::BROWSER_IDLE,
         workspace: workspace.clone(),
     };
-    let group = Browser::new(config, host.clone());
-    let group = match policy
-        .and_then(|p| egress_policy::judge(p, "browser", "browser", Some(db.clone())))
-    {
-        Some(judge) => Arc::new(group.with_egress(judge)),
-        None => Arc::new(group),
-    };
+    let group = Arc::new(
+        Browser::new(config, host.clone()).with_egress(chromium_judge(
+            policy,
+            "browser",
+            "browser",
+            Some(db.clone()),
+        )),
+    );
     *cached = Some((key, Arc::clone(&group)));
     group
 }
@@ -690,6 +697,28 @@ fn judge(
     policy.and_then(|p| egress_policy::judge(p, tool, path, Some(db.clone())))
 }
 
+/// Chromium's proxy resolves and pins public addresses independently of
+/// operator policy. This judge keeps the proxy in the request path even when
+/// no operator rule applies.
+struct PublicBrowserEgress;
+
+impl EgressJudge for PublicBrowserEgress {
+    fn refuses(&self, _ctx: &ToolContext, _target: &EgressTarget) -> Option<Denial> {
+        None
+    }
+}
+
+fn chromium_judge(
+    policy: Option<&EgressPolicy>,
+    tool: &'static str,
+    path: &'static str,
+    db: Option<PgPool>,
+) -> Arc<dyn EgressJudge> {
+    policy
+        .and_then(|policy| egress_policy::judge(policy, tool, path, db))
+        .unwrap_or_else(|| Arc::new(PublicBrowserEgress))
+}
+
 /// `documents`, `artifacts`, `browser-ext`, `visual`, `audio` and `voice`.
 #[allow(clippy::too_many_arguments)] // the turn's shared services
 async fn extra_groups(
@@ -710,11 +739,9 @@ async fn extra_groups(
         Err(err) => tracing::warn!(err, "artifact tools unavailable"),
     }
     let extension = browser_ext(state, workspace, host, db);
-    let mut visual = Visual::new(browser, Arc::clone(&extension) as _, host.clone());
+    let visual = Visual::new(browser, Arc::clone(&extension) as _, host.clone())
+        .with_egress(chromium_judge(policy, "visual", "fetch", Some(db.clone())));
     groups.push(extension);
-    if let Some(j) = judge(policy, "visual", "fetch", db) {
-        visual = visual.with_egress(j);
-    }
     groups.push(Arc::new(visual));
     groups.push(Arc::new(tool_hosts::audio::Audio::new(
         Arc::downgrade(state),
@@ -760,10 +787,9 @@ async fn build_groups(
     }
     let browser = browser(&workspace, policy, &host, &db);
     let browser_group = Arc::clone(&browser);
-    let mut search = WebSearch::new(WebSearchConfig::from_env(), browser.clone());
-    if let Some(judge) = judge(policy, "websearch", "search", &db) {
-        search = search.with_egress(judge);
-    }
+    let search = WebSearch::new(WebSearchConfig::from_env(), browser.clone()).with_egress(
+        chromium_judge(policy, "websearch", "search", Some(db.clone())),
+    );
     let (knowledge_group, query) =
         knowledge(state, db.clone(), &host, turn, &workspace, protection_on).await;
     let mut groups: Vec<Arc<dyn ToolGroup>> = vec![
@@ -1355,10 +1381,8 @@ pub(crate) async fn executor_with_mode(
     email: bool,
     unattended: bool,
 ) -> Result<ToolExecutor, String> {
-    let native = state
-        .native
-        .as_ref()
-        .ok_or("native route without a database")?;
+    let db = &state.native;
+    let native = db.as_ref().ok_or("native route without a database")?;
     let settings = native
         .settings()
         .current()
@@ -1382,6 +1406,8 @@ pub(crate) async fn executor_with_mode(
             })
         }));
     }
+    let caps = crate::routes::topics::media_capabilities(&native.db).await;
+    let standalone = crate::root_tools::standalone_web_tools(&native.db, &turn.role, &caps).await;
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
     tools.unattended |= unattended;
     if tools.turn.asked != Asked::Nobody && !tools.unattended {
@@ -1409,6 +1435,13 @@ pub(crate) async fn executor_with_mode(
                 return Some((None, name.to_owned()));
             }
             let (id, handler) = name.split_once("__")?;
+            if crate::root_tools::standalone_web_group(id)
+                && (!standalone.contains(name)
+                    || matches!(&tools.turn.agent, AgentRef::Fixed(agent)
+                        if !crate::root_tools::scoped_to_child(agent, name)))
+            {
+                return None;
+            }
             // Only a handler the group registers: a group leaves its other
             // names to the not-available stub.
             let group = tools
@@ -1422,6 +1455,7 @@ pub(crate) async fn executor_with_mode(
         let (group, handler) = if let Some(r) = route(name) {
             r
         } else {
+            let route = &route;
             let registered: Vec<String> = tools
                 .groups
                 .iter()
@@ -1429,6 +1463,10 @@ pub(crate) async fn executor_with_mode(
                     g.handlers()
                         .iter()
                         .map(|h| format!("{}__{}", g.id(), h.name))
+                        .filter(move |name| {
+                            !crate::root_tools::standalone_web_group(g.id())
+                                || route(name).is_some()
+                        })
                 })
                 .collect();
             let names: Vec<&str> = registered.iter().map(String::as_str).collect();
@@ -2564,6 +2602,45 @@ fn file_changes(name: &str, result: &Value) -> impl Iterator<Item = Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn chromium_egress_guards_private_addresses_without_operator_policy() {
+        use octipus_tools::egress_proxy::{ProxyOptions, policy_refusal, vet};
+        use std::net::IpAddr;
+
+        let public = IpAddr::from([93, 184, 216, 34]);
+        let make_proxy = |policy| {
+            let judge = chromium_judge(policy, "browser", "browser", None);
+            ProxyOptions {
+                decide: Arc::new(move |target| judge.refuses(&ToolContext::default(), target)),
+                resolve: Arc::new(move |host| {
+                    Box::pin(async move {
+                        let address = if host == "private.invalid" {
+                            IpAddr::from([127, 0, 0, 1])
+                        } else {
+                            public
+                        };
+                        Ok(vec![address])
+                    })
+                }),
+                is_private: octipus_models::ssrf::is_private_ip,
+            }
+        };
+        let proxy = make_proxy(None);
+        assert!(policy_refusal(&proxy, "public.invalid", 443, "https").is_none());
+        assert_eq!(vet(&proxy, "public.invalid", 443).await, Ok(public));
+        let Err((status, _)) = vet(&proxy, "private.invalid", 443).await else {
+            panic!("The proxy allowed a private address");
+        };
+        assert_eq!(status, axum::http::StatusCode::FORBIDDEN);
+
+        let policy = EgressPolicy {
+            default: "deny".into(),
+            ..EgressPolicy::default()
+        };
+        let proxy = make_proxy(Some(&policy));
+        assert!(policy_refusal(&proxy, "public.invalid", 443, "https").is_some());
+    }
 
     /// KI #67: an agent turn reaches a plugin package's tool under the name
     /// Node's bridge gives it, cut and hashed past 64 characters.

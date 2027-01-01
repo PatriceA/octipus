@@ -413,6 +413,12 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     python_only_skill_scripts(&mut want);
     offers_schedules(&mut want);
     offers_vault_drafts(&mut want);
+    let registered = want
+        .iter_mut()
+        .find_map(|m| m.pointer_mut("/metadata/promptComposition/registeredToolCount"))
+        .unwrap();
+    // The Rust catalog adds 18 browser and two visual analysis handlers.
+    *registered = json!(registered.as_u64().unwrap() + 20);
     for t in [&mut got, &mut want] {
         for r in t.iter_mut() {
             r["id"] = json!("<uuid>");

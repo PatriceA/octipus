@@ -91,6 +91,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
     bubblewrap \
+    chromium \
+    chromium-sandbox \
+    fonts-liberation \
     ffmpeg \
     git \
     jq \

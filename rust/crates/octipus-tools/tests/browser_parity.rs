@@ -864,6 +864,8 @@ fn rust(ops: &[Value], dir: &Path) -> Value {
                 answers.push(Value::Array(
                     b.handlers()
                         .iter()
+                        // This fixture captures the retired backend's handlers.
+                        .filter(|h| !matches!(h.name, "observe" | "list_tabs"))
                         .map(|h| json!({ "name": h.name, "description": h.description, "parameters": h.parameters, "action": h.permission_action }))
                         .collect(),
                 ));
@@ -1363,6 +1365,179 @@ fn rust_matches_the_recorded_fixture() {
     );
 }
 
+#[test]
+fn browser_saved_login_checks_use_the_executed_context() {
+    if !watchdog(
+        "browser_saved_login_checks_use_the_executed_context",
+        Duration::from_secs(60),
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let answers = rust(
+        &[
+            json!({ "tool": "#session" }),
+            json!({ "tool": "#env", "logins": { "site": {
+            "origin": "http://site.test:{P}",
+            "username": "Fixture Home",
+            "password": "review-secret"
+        } } }),
+            call(
+                "open",
+                json!({ "url": "http://site.test:{P}/form", "contextId": "login" }),
+            ),
+            call(
+                "fill_login",
+                json!({
+                    "credential": "site",
+                    "pageId": "{page:0}",
+                    "usernameSelector": "#user",
+                    "passwordSelector": "#pass"
+                }),
+            ),
+            call(
+                "evaluate",
+                json!({
+                    "pageId": ["{page:0}"],
+                    "script": "document.getElementById('pass').value"
+                }),
+            ),
+            call("open", json!({ "url": "http://site.test:{P}/" })),
+            call(
+                "open",
+                json!({
+                    "url": "http://site.test:{P}/",
+                    "contextId": "login",
+                    "pageId": "{page:1}"
+                }),
+            ),
+        ],
+        dir.path(),
+    );
+    assert_eq!(answers[3]["result"]["filled"], true, "{answers}");
+    assert!(
+        answers[4]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("saved Login"),
+        "{answers}"
+    );
+    assert_eq!(answers[5]["result"]["title"], "Fixture Home", "{answers}");
+    assert_eq!(
+        answers[6]["result"]["title"], "[REDACTED_CREDENTIAL]",
+        "{answers}"
+    );
+}
+
+#[test]
+fn browser_popup_tabs_respect_context_ownership() {
+    if !watchdog(
+        "browser_popup_tabs_respect_context_ownership",
+        Duration::from_secs(60),
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = Fixture::start();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let browser = Arc::new(Browser::new(
+        BrowserConfig {
+            chromium: chromium(),
+            args: vec![HOST_RULES.into()],
+            idle: octipus_tools::browser::BROWSER_IDLE,
+            workspace: WorkspaceConfig {
+                root_path: dir.path().join("workspace").to_string_lossy().into_owned(),
+                additional_paths: Vec::new(),
+                session_folders: true,
+            },
+        },
+        Host::default(),
+    ));
+    let owner = ToolContext {
+        user_id: USER.into(),
+        ..ToolContext::default()
+    };
+    let other = ToolContext {
+        user_id: format!("{USER}-other"),
+        ..ToolContext::default()
+    };
+    let run = |name: &'static str, args: Value, ctx: ToolContext| {
+        let group = browser.clone();
+        let args = args.as_object().cloned().unwrap();
+        runtime
+            .block_on(async {
+                tokio::task::spawn_blocking(move || group.run(name, &args, &ctx)).await
+            })
+            .unwrap()
+    };
+    let verify = || -> Result<(), Box<dyn std::error::Error>> {
+        let url = format!("http://site.test:{}/", fixture.port);
+        let first = run("open", json!({ "url": url }), owner.clone())?;
+        let callback =
+            format!("{url}page2?scope=public&code=popup-secret#id_token=fragment-secret");
+        let displayed = format!("{url}page2?scope=public");
+        let remote = run("open", json!({ "url": url }), other.clone())?;
+        assert!(run("list_tabs", json!({ "pageId": first["pageId"] }), other).is_err());
+        run(
+            "evaluate",
+            json!({
+                "pageId": first["pageId"],
+                "script": format!("window.open({}); true", json!(callback))
+            }),
+            owner.clone(),
+        )?;
+        let mut tabs = Value::Null;
+        for _ in 0..20 {
+            tabs = run(
+                "list_tabs",
+                json!({ "pageId": first["pageId"] }),
+                owner.clone(),
+            )?;
+            if tabs["tabs"]
+                .as_array()
+                .is_some_and(|tabs| tabs.iter().any(|tab| tab["url"] == displayed))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let tabs = tabs["tabs"].as_array().ok_or("tabs missing")?;
+        assert_eq!(tabs.len(), 2);
+        assert!(tabs.iter().all(|tab| tab["pageId"] != remote["pageId"]));
+        let popup = tabs
+            .iter()
+            .find(|tab| tab["pageId"] != first["pageId"])
+            .ok_or("popup missing")?;
+        assert_eq!(popup["url"], displayed);
+        assert!(!popup.to_string().contains("popup-secret"));
+        assert!(!popup.to_string().contains("fragment-secret"));
+        run("close", json!({ "pageId": first["pageId"] }), owner.clone())?;
+        let result = run(
+            "navigate",
+            json!({
+                "pageId": popup["pageId"],
+                "url": callback
+            }),
+            owner.clone(),
+        )?;
+        assert_eq!(result["url"], displayed);
+        let next = run(
+            "navigate",
+            json!({"pageId":popup["pageId"], "url":url}),
+            owner.clone(),
+        )?;
+        assert_eq!(next["url"], url);
+        run("close", json!({ "pageId": popup["pageId"] }), owner)?;
+        Ok(())
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(verify));
+    runtime.block_on(browser.shutdown());
+    result.unwrap().unwrap();
+}
+
 /// Chromium dies under an open page (a crash, the OOM killer): the next call
 /// fails with an explicit browser-exit error within a bound instead of
 /// waiting forever on a CDP reply, shutdown reaps the dead process, and the
@@ -1544,7 +1719,11 @@ fn browser_and_websearch_share_one_chromium_closed_when_idle() {
     let url = format!("http://site.test:{}/", fixture.port);
     let opened = run(browser.clone(), "open", json!({ "url": url }));
     assert_eq!(opened["title"], "Fixture Home");
-    let fetched = run(search.clone(), "fetch_page", json!({ "url": url }));
+    let fetched = run(
+        search.clone(),
+        "fetch_page",
+        json!({ "url": url, "render": true }),
+    );
     assert!(fetched.to_string().contains("Hello fixture"), "{fetched}");
     assert_eq!(chromiums(), 1, "browser and websearch share one Chromium");
     let idle_deadline = Instant::now() + Duration::from_secs(15);
@@ -1552,7 +1731,11 @@ fn browser_and_websearch_share_one_chromium_closed_when_idle() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(chromiums(), 0, "the idle Chromium is closed");
-    let again = run(search.clone(), "fetch_page", json!({ "url": url }));
+    let again = run(
+        search.clone(),
+        "fetch_page",
+        json!({ "url": url, "render": true }),
+    );
     assert!(again.to_string().contains("Hello fixture"), "{again}");
     assert_eq!(chromiums(), 1, "the next call relaunches it");
     rt.block_on(async {

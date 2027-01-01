@@ -16,6 +16,7 @@ import { AppearanceTab } from '@/components/settings/appearance-tab';
 import { GeneralTab } from '@/components/settings/general-tab';
 import { HeartbeatTab } from '@/components/settings/heartbeat-tab';
 import { IntegrationsTab } from '@/components/settings/integrations-tab';
+import { InternetBrowserTab } from '@/components/settings/internet-browser-tab';
 import { MobileTab } from '@/components/settings/mobile-tab';
 import { MailboxManager } from '@/components/mail/mailbox-manager';
 import { EmailIndexSetting } from '@/components/mail/email-index-setting';
@@ -54,6 +55,7 @@ export default function SettingsPage() {
     'session-budget': <ConfigurationTab budgetOnly />,
     appearance: <AppearanceTab />, general: <GeneralTab />, modules: <ModulesTab />, configuration: <ConfigurationTab />, environments: <EnvironmentsTab />,
     integrations: <>{emailIndexAvailable && !mailEnabled && <EmailIndexSetting />}<IntegrationsTab /></>,
+    'internet-browser': <InternetBrowserTab isAdmin={user?.isAdmin === true} />,
     folders: <IntegrationsTab foldersOnly />, 'cli-tools': <CliToolsTab />,
     mailboxes: <>{emailIndexAvailable && <EmailIndexSetting />}<MailboxManager /></>,
     channels: <ChannelsTab />, relay: <RelayTab />, 'calendar-feed': <CalendarFeedTab />, security: <SecurityTab />, 'api-tokens': <ApiTokensTab />,

@@ -3,13 +3,7 @@
 //! probes (every registered tool's availability plus the static `mcp` and
 //! `ollama` probes) and the installers.
 //!
-//! Installers: `docker` (manual), `browser-ext` (copy) and `ollama` (the
-//! opt-in install script) behave as Node's. `browser` and `mcp` ran
-//! `npx playwright install chromium` and `npm install && npm run build` in
-//! Node; no npm runs here (D14), so they answer with the manual steps.
-// ponytail: browser/mcp installers are manual until a Rust-native Chromium
-// download replaces `npx playwright install` (open decision, see handoff).
-
+//! Chromium is provisioned by the system or an existing browser cache.
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,7 +15,9 @@ use axum::routing::{MethodRouter, get, post};
 use serde_json::{Map, Value, json};
 use sqlx::PgPool;
 
-use super::tool_registry::{all, availability, get as tool};
+use super::tool_registry::{
+    all, availability, chromium_executable, chromium_install_hint, get as tool, websearch_provider,
+};
 use crate::pipeline::guards::admin_denied;
 use crate::pipeline::{Failure, Native, Principal, Reply};
 use crate::{AppState, NativeRoute};
@@ -34,14 +30,14 @@ const STATIC: [&str; 2] = ["mcp", "ollama"];
 const LOCAL_OLLAMA: &str = "http://localhost:11434";
 
 fn kind(id: &str) -> &'static str {
-    if INSTALLERS.contains(&id) {
+    if id != "browser" && INSTALLERS.contains(&id) {
         "node-exec"
     } else {
         "manual"
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Probe {
     available: bool,
     degraded: bool,
@@ -119,6 +115,71 @@ async fn static_probe(id: &str) -> Probe {
     }
 }
 
+async fn probe_browser() -> Probe {
+    if crate::policy::current().browser_off {
+        return Probe {
+            reason: Some("Disabled by local policy".into()),
+            ..Probe::default()
+        };
+    }
+    let path = match chromium_executable() {
+        Ok(path) => path,
+        Err(reason) => {
+            return Probe {
+                reason: Some(reason),
+                ..Probe::default()
+            };
+        }
+    };
+    let health = octipus_tools::browser::probe_chromium(&path).await;
+    Probe {
+        available: health.is_ok(),
+        reason: health
+            .err()
+            .map(|err| format!("Sandboxed Chromium failed to launch: {err}")),
+        path: Some(path.to_string_lossy().into_owned()),
+        ..Probe::default()
+    }
+}
+
+async fn probe_websearch(native: &Native) -> Probe {
+    let provider = websearch_provider();
+    let Some(settings) = native.settings().current().await else {
+        return Probe {
+            available: true,
+            reason: Some(format!(
+                "{provider}. Live check skipped because egress settings are unavailable."
+            )),
+            ..Probe::default()
+        };
+    };
+    if settings
+        .service
+        .get("security.egressPolicy")
+        .is_some_and(super::settings_host::egress_policy_active)
+    {
+        return Probe {
+            available: true,
+            reason: Some(format!(
+                "{provider}. Live check skipped because an egress policy is active."
+            )),
+            ..Probe::default()
+        };
+    }
+    match octipus_tools::websearch::probe().await {
+        Ok(()) => Probe {
+            available: true,
+            reason: Some(provider.into()),
+            ..Probe::default()
+        },
+        Err(err) => Probe {
+            available: false,
+            reason: Some(format!("{provider} web search failed: {err}")),
+            ..Probe::default()
+        },
+    }
+}
+
 /// A registered tool's `checkAvailability`, or a static probe.
 async fn probe(native: &Native, id: &str) -> Probe {
     if STATIC.contains(&id) {
@@ -146,7 +207,7 @@ async fn upsert(db: &PgPool, id: &str, p: &Probe) -> Result<(), sqlx::Error> {
         "INSERT INTO capabilities (tool_id, available, degraded, reason, version, path, installer_kind, checked_at)
          VALUES ($1, $2, $3, $4, NULL, $5, $6, date_trunc('milliseconds', clock_timestamp()))
          ON CONFLICT (tool_id) DO UPDATE SET available = excluded.available, degraded = excluded.degraded,
-           reason = excluded.reason, version = excluded.version, path = excluded.path,
+           reason = excluded.reason, version = excluded.version, path = excluded.path, installer_kind = excluded.installer_kind,
            checked_at = excluded.checked_at, updated_at = date_trunc('milliseconds', clock_timestamp())",
     )
     .bind(id)
@@ -184,21 +245,64 @@ async fn probe_voice(state: &Arc<AppState>) -> Probe {
     }
 }
 
+async fn probe_visual(state: &AppState, native: &Native, browser: &Probe) -> Probe {
+    if let Some(reason) = super::topics::see_none(&native.db).await {
+        return Probe {
+            reason: Some(reason),
+            ..Probe::default()
+        };
+    }
+    if browser.available {
+        return browser.clone();
+    }
+    if !crate::policy::current().browser_off
+        && chromium_executable().is_err()
+        && state.tool_bridge().status().connected
+        && native.settings().current().await.is_some_and(|settings| {
+            settings
+                .service
+                .get("security.egressPolicy")
+                .and_then(|policy| policy.get("requireEnforcement"))
+                .and_then(Value::as_bool)
+                != Some(true)
+        })
+    {
+        return Probe {
+            available: true,
+            ..Probe::default()
+        };
+    }
+    Probe {
+        reason: browser
+            .reason
+            .as_ref()
+            .map(|reason| format!("No capture backend available. {reason}")),
+        ..Probe::default()
+    }
+}
+
 /// `probeAll()`: `(rows, available)`. Also run once at boot
 /// ([`crate::boot_workers`]).
 pub(crate) async fn probe_all(state: &Arc<AppState>) -> Result<(usize, usize), Failure> {
+    probe_all_inner(state, false).await
+}
+
+async fn probe_all_inner(state: &Arc<AppState>, explicit: bool) -> Result<(usize, usize), Failure> {
     let native = native(state)?;
     let mut ids: Vec<&str> = all()
         .iter()
         .map(super::tool_registry::Registered::id)
         .collect();
     ids.extend(STATIC);
+    let browser = probe_browser().await;
     let mut up = 0;
     for id in &ids {
-        let p = if *id == "voice" {
-            probe_voice(state).await
-        } else {
-            probe(native, id).await
+        let p = match *id {
+            "browser" => browser.clone(),
+            "visual" => probe_visual(state, native, &browser).await,
+            "websearch" if explicit => probe_websearch(native).await,
+            "voice" => probe_voice(state).await,
+            _ => probe(native, id).await,
         };
         up += usize::from(p.available);
         upsert(&native.db, id, &p).await?;
@@ -254,10 +358,7 @@ async fn run_installer(id: &str) -> Map<String, Value> {
             }
         }
         "ollama" => install_ollama(os).await,
-        "browser" => result(
-            false,
-            "Chromium install is manual on this server: install Chromium or Google Chrome with your system package manager, then probe again.",
-        ),
+        "browser" => result(false, chromium_install_hint()),
         "mcp" => match native_mcp() {
             Some(path) => result(
                 true,
@@ -344,11 +445,22 @@ async fn install_one(native: &Native, id: &str) -> Result<Map<String, Value>, Fa
         ));
     }
     tracing::info!(id, "capability install: starting");
-    let r = run_installer(id).await;
-    let p = probe(native, id).await;
+    let (r, p) = if id == "browser" {
+        let p = probe_browser().await;
+        let r = match (&p.path, &p.reason) {
+            (Some(path), None) => {
+                result(true, format!("Sandboxed Chromium is available at {path}."))
+            }
+            (_, Some(reason)) => result(false, reason),
+            _ => run_installer(id).await,
+        };
+        (r, p)
+    } else {
+        (run_installer(id).await, probe(native, id).await)
+    };
     sqlx::query(
         "UPDATE capabilities SET available = $2, degraded = $3, reason = $4, version = NULL, path = $5,
-           checked_at = date_trunc('milliseconds', clock_timestamp()),
+           installer_kind = $6, checked_at = date_trunc('milliseconds', clock_timestamp()),
            updated_at = date_trunc('milliseconds', clock_timestamp())
          WHERE tool_id = $1",
     )
@@ -357,6 +469,7 @@ async fn install_one(native: &Native, id: &str) -> Result<Map<String, Value>, Fa
     .bind(p.degraded)
     .bind(&p.reason)
     .bind(&p.path)
+    .bind(kind(id))
     .execute(&native.db)
     .await?;
     Ok(r)
@@ -425,7 +538,7 @@ pub(crate) async fn probe_route(
     if let Some(r) = denied(&p) {
         return Ok(r);
     }
-    let (count, available) = probe_all(&state).await?;
+    let (count, available) = probe_all_inner(&state, true).await?;
     Ok(Reply::ok(json!({ "count": count, "available": available })))
 }
 
@@ -495,6 +608,7 @@ mod tests {
     async fn installers_without_npm_answer_manually() {
         assert_eq!(kind("ollama"), "node-exec");
         assert_eq!(kind("github"), "manual");
+        assert_eq!(kind("browser"), "manual");
         let docker = run_installer("docker").await;
         assert_eq!(docker["ok"], json!(false));
         assert!(

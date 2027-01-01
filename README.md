@@ -24,6 +24,11 @@ is the first with the Rust backend and prebuilt install archives. See the
 
 ## Install
 
+**Web search works on the direct Rust server without Docker.** The server can
+search and read public articles without a local browser or API key. For
+interactive sites it can use Chrome or Chromium on the server. See
+[Internet and browser setup](docs/INTERNET.md) for native and Docker options.
+
 ### Docker with the web app
 
 Install Git, Docker with Compose v2, and OpenSSL, then run the installer in a terminal.

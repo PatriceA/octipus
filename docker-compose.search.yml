@@ -1,0 +1,30 @@
+# Optional Docker deployment with local metasearch. The native Rust server
+# also searches directly and does not use this file.
+services:
+  octipus:
+    environment:
+      SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+    depends_on:
+      searxng:
+        condition: service_started
+  searxng:
+    image: docker.io/searxng/searxng:2027.1.1-d2cb973ba@sha256:2ed146987413cda5e82eda3406d5d4e037a5adb2b7b8ab6d43a116761412c3b1
+    user: "977:977"
+    restart: unless-stopped
+    tmpfs:
+      - /etc/searxng:uid=977,gid=977,mode=0700
+      - /var/cache/searxng:uid=977,gid=977,mode=0700
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        umask 077
+        secret=$$(openssl rand -hex 32)
+        printf 'use_default_settings: true\nserver:\n  secret_key: "%s"\nsearch:\n  formats: [html, json]\n' "$$secret" > /etc/searxng/settings.yml
+        exec /usr/local/searxng/entrypoint.sh
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

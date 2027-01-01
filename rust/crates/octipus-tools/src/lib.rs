@@ -9,6 +9,7 @@
 //! the whole registered `execute` (permission, approval, audit, recovery).
 
 pub mod approval;
+pub mod article;
 pub mod artifacts;
 pub mod browser;
 pub mod browser_ext;
@@ -35,6 +36,7 @@ pub mod google_workspace;
 pub mod heavy;
 #[cfg(test)]
 mod hostile;
+pub mod html_tree;
 pub mod imagegen;
 mod js_regex;
 pub mod knowledge;

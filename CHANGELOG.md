@@ -7,6 +7,12 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Internet and browser
+
+- Search and read public pages directly from the Rust server without Docker or Chrome. Set `SEARXNG_URL` explicitly to keep using a search service at localhost port 8888. See [provider selection and privacy](docs/INTERNET.md).
+- Find Chrome or Chromium on the host for interactive pages. The Docker image includes Chromium. Settings → Connections → Internet & browser explains the options and lets administrators test the installation.
+- Agents with browser access can inspect interactive elements, reuse element references and list their pages. Web search and page reading support freshness filters and reading several sources together, respectively.
+
 ### Appearance
 
 - Choose Basic for a plain black or white workspace with monospace headings and muted highlights.
