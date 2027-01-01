@@ -32,6 +32,7 @@ import { CompanionAvatar, type CompanionState } from '@/components/companion/com
 import DiffView from '@/components/chat/diff-view';
 import { EditMessage } from '@/components/chat/edit-message';
 import { TurnMediaList } from '@/components/chat/turn-media';
+import { WebSources } from '@/components/chat/web-sources';
 import { McpApps } from '@/components/chat/mcp-app';
 import type { McpAppCall } from '../../../src/shared/mcp-apps';
 import { UserAttachments } from '@/components/chat/user-attachments';
@@ -622,9 +623,12 @@ function ToolResultPreviewView({ result, onOpenFile }: { result: ToolResultPrevi
       return null;
     case 'text':
       return (
-        <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-[11px] font-mono text-on-surface whitespace-pre-wrap">
-          {result.text}{result.truncated ? '\n…' : ''}
-        </pre>
+        <>
+          {result.webSources && <WebSources preview={result.webSources} />}
+          <pre className="mt-1 max-h-40 overflow-auto rounded bg-surface-container-lowest border border-outline-variant px-2 py-1 text-[11px] font-mono text-on-surface whitespace-pre-wrap">
+            {result.text}{result.truncated ? '\n…' : ''}
+          </pre>
+        </>
       );
     case 'exit':
       return (

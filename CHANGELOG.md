@@ -15,6 +15,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Companion and chat
 
+- Chat activity shows numbered sources, links and publication dates when available. It distinguishes search snippets from pages the agent read and flags individual read failures.
+
 - **New request** starts a fresh Companion conversation with its configured
   model and tools. Protected web chats can start fresh without a local model.
   Keep the original history by default or explicitly delete the old session.
