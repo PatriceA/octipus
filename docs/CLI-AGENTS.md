@@ -471,13 +471,18 @@ Startup also checks these sources when the inherited socket is missing or broken
 | Windows via WSL2 | The systemd user manager's `SSH_AUTH_SOCK`, existing [Windows agent bridges](WINDOWS-SANDBOX.md#ssh-agents), then `$XDG_RUNTIME_DIR/ssh-agent.socket` |
 
 Discovery uses `ssh-add -l`. Among fallbacks it prefers an agent with
-identities, prints the selected path and warns with the socket path whenever the selected agent is empty.
-Octipus never loads keys or starts an agent. For a custom socket outside
+identities and prints the selected path. For a custom socket outside
 these locations, export its path as `SSH_AUTH_SOCK` before starting Octipus.
 
-For direct `octipus serve`, provide a live, absolute `SSH_AUTH_SOCK`.
+No manual `ssh-add` is needed. When a shell command may use SSH and the agent
+above is empty, missing or broken, Octipus starts its own agent and loads the
+standard keys `~/.ssh/id_ed25519`, `id_ecdsa` and `id_rsa` into it. That agent
+ends within seconds of the backend, and is replaced if it dies earlier. Octipus never adds a key to your own agent, which could be
+forwarded from another machine. As soon as your own agent holds a key, it is
+used instead. A key with a passphrase cannot be loaded unattended: add it to your
+own agent, or use a key without one. This applies to `octipus serve` as well.
 For containers, see [Sharing an SSH agent](DOCKER.md#sharing-an-ssh-agent).
-Forwarding without a valid socket produces an explicit
+If no agent can be used or started, the command stops with an explicit
 error. The sandbox exposes only that socket and `~/.ssh/known_hosts` read-only,
 allowing agent-backed signing without mounting private keys or all of `~/.ssh`.
 With bubblewrap forwarding, optional `/etc/ssh/ssh_config.d` includes are masked
@@ -485,7 +490,7 @@ to avoid OpenSSH rejecting files whose owners are unmapped in a user namespace.
 The main SSH config and host-key verification remain in effect.
 Shared-space runs never receive this host identity, even when the setting is on.
 Network access still requires the command's normal network permission. The
-setting defaults to off and does not select keys or load them into the agent.
+setting defaults to off. Octipus reads no key and starts no agent until it is on.
 
 ## Authenticate with a vault credential
 

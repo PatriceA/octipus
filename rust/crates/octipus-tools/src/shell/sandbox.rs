@@ -314,35 +314,19 @@ pub struct SshAgent {
     pub known_hosts: Option<String>,
 }
 
-/// `shellSshAgent(disabled)` with `security.shellSshAgent` = `enabled`: only
-/// the inherited `SSH_AUTH_SOCK`, which must be an absolute path to a socket.
+/// `shellSshAgent(disabled)` with `security.shellSshAgent` = `enabled`: the
+/// inherited agent when it holds a key, else Octipus's own ([`super::ssh_agent`]).
 ///
 /// # Errors
-/// Node's messages for a missing, relative or non-socket agent, or an
-/// unreadable `known_hosts`.
+/// No agent can be used or started, or `known_hosts` is unreadable.
 pub fn shell_ssh_agent(disabled: bool, enabled: bool) -> Result<Option<SshAgent>, String> {
-    use std::os::unix::fs::FileTypeExt as _;
     if disabled || !enabled {
         return Ok(None);
     }
-    let socket = std::env::var("SSH_AUTH_SOCK").unwrap_or_default();
-    if socket.is_empty() || !socket.starts_with('/') {
-        return Err("SSH agent forwarding is enabled, but SSH_AUTH_SOCK is missing or not absolute. Start Octipus with the agent environment.".into());
-    }
-    match std::fs::metadata(&socket) {
-        Ok(m) if m.file_type().is_socket() => {}
-        Ok(_) => {
-            return Err(
-                "SSH agent forwarding cannot use SSH_AUTH_SOCK: path is not a Unix socket".into(),
-            );
-        }
-        Err(e) => {
-            return Err(format!(
-                "SSH agent forwarding cannot use SSH_AUTH_SOCK: {}",
-                super::exec::node_fs_error(&e, "stat", &socket)
-            ));
-        }
-    }
+    let socket = super::ssh_agent::socket(
+        &std::env::var("SSH_AUTH_SOCK").unwrap_or_default(),
+        Path::new(&resolve(&[&home(), ".ssh"])),
+    )?;
     let known_hosts = resolve(&[&home(), ".ssh", "known_hosts"]);
     match std::fs::metadata(&known_hosts) {
         Ok(m) if m.is_file() => Ok(Some(SshAgent {

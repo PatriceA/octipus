@@ -57,6 +57,11 @@ labels reflect blast radius, not contract guarantees.
 
 ### Changed
 
+- **SSH without `ssh-add`.** With `security.shellSshAgent` on, shell commands can use
+  your standard SSH keys right after a start, restart or update. When your own agent
+  is empty or missing, Octipus runs a private one that ends with the backend. It
+  never adds a key to your own agent. Keys with a passphrase still need your own
+  agent. See [CLI agents](docs/CLI-AGENTS.md).
 - **Large whole numbers.** An id beyond 2^53 reaches a tool, an MCP server or a
   CLI agent with the digits the model wrote, and comes back so. It was rounded on
   the way, so that a call could act on another entry than the one that was meant

@@ -138,7 +138,8 @@ pub(super) async fn configure(child: &mut Command, host: Host) {
             Agent::Loaded => return,
             Agent::Empty => {
                 // In an SSH login an empty relay can be the intentionally
-                // forwarded agent. Preserve it and report which socket to load.
+                // forwarded agent. Preserve it; shell commands get an agent with
+                // the user's keys from octipus-tools (shell/ssh_agent.rs).
                 let ssh_login = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
                     .iter()
                     .any(|name| std::env::var_os(name).is_some());
@@ -154,7 +155,6 @@ pub(super) async fn configure(child: &mut Command, host: Host) {
                     use_agent(child, &loaded);
                     return;
                 }
-                warn_empty(path);
                 return;
             }
             Agent::Unverified
@@ -171,11 +171,8 @@ pub(super) async fn configure(child: &mut Command, host: Host) {
             .env_remove("SSH_AUTH_SOCK")
             .env_remove("SSH_AGENT_PID");
     }
-    if let Some((path, state)) = choose(host.candidates().await).await {
+    if let Some((path, _)) = choose(host.candidates().await).await {
         use_agent(child, &path);
-        if state == Agent::Empty {
-            warn_empty(&path);
-        }
     } else if inherited.is_some() {
         super::warn(
             "SSH_AUTH_SOCK is unreachable and no usable desktop SSH agent was found. Starting without an SSH agent.",
@@ -186,13 +183,6 @@ pub(super) async fn configure(child: &mut Command, host: Host) {
 fn use_agent(child: &mut Command, path: &Path) {
     child.env("SSH_AUTH_SOCK", path).env_remove("SSH_AGENT_PID");
     super::info(&format!("Using SSH agent at {}", path.display()));
-}
-
-fn warn_empty(path: &Path) {
-    super::warn(&format!(
-        "SSH agent at {} has no identities. Load your deployment key into this socket with ssh-add before using SSH.",
-        path.display()
-    ));
 }
 
 async fn choose(paths: Vec<PathBuf>) -> Option<(PathBuf, Agent)> {
@@ -346,16 +336,6 @@ mod tests {
             test.env("SSH_AUTH_SOCK", dir.join(inherited));
         }
         let output = test.output().unwrap();
-        if ["empty", "herdr.sock.agent"].contains(&selected) {
-            let output = String::from_utf8_lossy(&output.stdout);
-            assert!(
-                output.contains(&format!(
-                    "SSH agent at {} has no identities",
-                    dir.join(selected).display()
-                )),
-                "{output}"
-            );
-        }
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "inherited {inherited}: {output:?}"

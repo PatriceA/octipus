@@ -14,6 +14,7 @@ pub mod owned_temp;
 pub mod policy;
 pub mod positions;
 pub mod sandbox;
+mod ssh_agent;
 pub mod temp;
 pub mod tool;
 

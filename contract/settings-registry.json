@@ -2136,7 +2136,7 @@
       "category": "security",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "Forward the host SSH_AUTH_SOCK agent into personal shell sandboxes, with ~/.ssh/known_hosts read-only. Allows signing with agent-loaded keys without exposing private key files. Shared spaces never receive the host agent. Octipus must inherit a live SSH_AUTH_SOCK when started.",
+      "description": "Let personal shell commands use your SSH keys through an agent, without exposing the key files. Your own agent is used when it holds a key; otherwise Octipus loads ~/.ssh/id_ed25519, id_ecdsa and id_rsa into a private one. Keys with a passphrase must be in your own agent. Shared spaces never receive the agent.",
       "isSecret": false,
       "envVar": "SHELL_SSH_AGENT",
       "check": {
