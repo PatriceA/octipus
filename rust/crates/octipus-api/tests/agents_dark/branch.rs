@@ -69,7 +69,8 @@ async fn a_branch_goes_on_from_its_message_and_leaves_the_original_alone() {
     assert_eq!(row["flow_label"], json!({"private": "mail"}));
     assert_eq!(
         row["context"],
-        json!({"projectPath": "/srv/p", "modelLane": {"generation": "", "lane": "everyday"}})
+        json!({"projectPath": "/srv/p", "modelChoice": "other-model",
+            "modelLane": {"generation": "", "lane": "everyday"}})
     );
     // The project was only to be copied: it does not exist here.
     for session in [CHAT, &id] {
@@ -181,6 +182,15 @@ async fn a_chat_stays_on_its_first_model_until_the_user_changes_it() {
     chat.say("fix src/charlie.rs", json!({})).await;
     let code = used("src/charlie.rs");
     assert_ne!(code, talk);
+    // Also after a restart, and in a branch made then.
+    chat = Chat::open(&pool).await;
+    chat.say("fix src/restart.rs", json!({})).await;
+    assert_eq!(used("src/restart.rs"), code);
+    let (_, new) = branch(&chat.app, CHAT, &from, "alice").await;
+    new["id"].as_str().unwrap().clone_into(&mut chat.session);
+    chat.say("good night", json!({})).await;
+    assert_eq!(used("good night"), code);
+    chat.session = CHAT.to_owned();
     chat.say("/model clear", json!({})).await;
     chat.say("fix src/delta.rs", json!({})).await;
     assert_eq!(used("src/delta.rs"), talk);

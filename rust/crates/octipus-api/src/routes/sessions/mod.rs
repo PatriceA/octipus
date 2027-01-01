@@ -706,9 +706,6 @@ pub(crate) async fn branch(
                     }
                     BranchError::Failed(why) => Refusal::Fail(Failure::internal(why)),
                 })?;
-            if let Some(handler) = state.gateway_handler() {
-                handler.copy_session_model(&id, &new, &user.id);
-            }
             let created = find_scoped(db, &p, &new).await?.ok_or_else(not_found)?;
             Ok(Reply::ok(created.0))
         }
@@ -762,13 +759,8 @@ async fn update_scoped(
     Ok(row.map(|r| parse_row(&r)).transpose()?)
 }
 
-/// `sessionsRemoved`: the gateway drops their replay buffers and `/model`
-/// overrides (a completed or archived session that goes on starts on the
-/// configured model).
+/// `sessionsRemoved`: the gateway drops their replay buffers.
 pub(crate) fn sessions_removed(state: &AppState, ids: &[String]) {
-    if let Some(handler) = state.gateway_handler() {
-        handler.forget_session_models(ids);
-    }
     if let Some(gw) = state.gateway() {
         for id in ids {
             gw.hub().bus().clear_replay(id);

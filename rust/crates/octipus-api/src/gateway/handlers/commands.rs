@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use super::compaction::serves_text;
-use super::{ConnectionContext, Dispatcher, lock};
+use super::{ConnectionContext, Dispatcher, is_uuid};
 use crate::gateway::Gateway;
 use crate::pipeline::js_trim;
 
@@ -828,17 +828,8 @@ impl Dispatcher {
         // ponytail: only a well-formed uuid is resolved; Node's looser
         // /^[0-9a-f-]{36}$/ also files a channel-style row for a 36-char
         // dash/hex id that is not one.
-        if let Some(session) = ctx.session.filter(|s| super::is_uuid(s)) {
-            resolve_session(
-                &state,
-                ctx.db,
-                session,
-                ctx.user,
-                ctx.client_type,
-                ctx.workspace,
-                None,
-            )
-            .await?;
+        if let Some(session) = ctx.session {
+            ensure_session(&state, ctx, session).await?;
         }
         text(
             crate::routes::skills::selection_command(
@@ -998,13 +989,11 @@ impl Dispatcher {
         let args = js_trim(ctx.raw);
         let registry = ModelRegistry::new(ctx.db.clone());
         let response = self
-            .run_model_command(&registry, session, ctx.user, args)
+            .run_model_command(ctx, &registry, session, args)
             .await?;
         if args.is_empty() || args.eq_ignore_ascii_case("list") {
             let models = enabled_models(&registry, ctx.user).await?;
-            let current = lock(&self.model_overrides)
-                .get(&(session.to_owned(), ctx.user.to_owned()))
-                .cloned();
+            let current = session_model(ctx.db, session, ctx.user).await?;
             let data = json!({
                 "current": current,
                 "models": models.iter().map(|m| json!({
@@ -1019,25 +1008,25 @@ impl Dispatcher {
         text(response)
     }
 
-    /// `runModelCommand`: the per-session root model override of one
-    /// caller.
+    /// `runModelCommand`: the model the owner of a session chose for it.
     async fn run_model_command(
         &self,
+        ctx: &Ctx<'_>,
         registry: &ModelRegistry,
         session: &str,
-        user: &str,
         arg: &str,
     ) -> Result<String, String> {
-        let key = (session.to_owned(), user.to_owned());
+        let (db, user) = (ctx.db, ctx.user);
         let lower = arg.to_lowercase();
         if arg.is_empty() || lower == "show" || lower == "status" {
-            return Ok(match lock(&self.model_overrides).get(&key) {
+            return Ok(match session_model(db, session, user).await? {
                 None => "No session override set. Root agent will use the configured default. Use `/model <id>` to switch.".into(),
                 Some(current) => format!("Session model override: `{current}`. Use `/model clear` to revert."),
             });
         }
         if lower == "clear" || lower == "reset" {
-            let removed = lock(&self.model_overrides).remove(&key).is_some();
+            let removed = session_model(db, session, user).await?.is_some()
+                && set_session_model(db, session, user, None).await?;
             return Ok(if removed {
                 "Session model override cleared. Root agent reverts to the configured default."
                     .into()
@@ -1080,35 +1069,66 @@ impl Dispatcher {
                 ));
             }
         };
-        // ponytail: kept in this process, as Node keeps it in memory: a
-        // restart reverts every session to its configured model.
-        lock(&self.model_overrides).insert(key, resolved.name.clone());
+        // The TUI can choose a model before the first message.
+        ensure_session(&self.db()?.0, ctx, session).await?;
+        if !set_session_model(db, session, user, Some(&resolved.name)).await? {
+            return Ok("Session not found.".into());
+        }
         Ok(format!(
             "Root agent model switched to `{}` for this session. Use `/model clear` to revert.",
             resolved.model_id
         ))
     }
+}
 
-    /// The caller's override of a session's root model (`getSessionModel`):
-    /// a row name, which the turn resolves again with the caller's visibility.
-    #[must_use]
-    pub fn session_model(&self, session: &str, user: &str) -> Option<String> {
-        lock(&self.model_overrides)
-            .get(&(session.to_owned(), user.to_owned()))
-            .cloned()
+/// The model the owner of a session chose for it with `/model`: a row name,
+/// which the turn resolves again with the owner's visibility. Kept with the
+/// session (`context.modelChoice`), so a restart keeps it.
+///
+/// # Errors
+/// The database is not available: the turn must not go on with another model.
+pub(crate) async fn session_model(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+) -> Result<Option<String>, String> {
+    if !is_uuid(session) {
+        return Ok(None);
     }
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT context->>'modelChoice' FROM sessions WHERE id = $1::uuid AND user_id::text = $2",
+    )
+    .bind(session)
+    .bind(user)
+    .fetch_optional(db)
+    .await
+    .map(Option::flatten)
+    .map_err(|e| e.to_string())
+}
 
-    /// A branch of a session goes on with the model its user chose there.
-    pub(crate) fn copy_session_model(&self, from: &str, to: &str, user: &str) {
-        if let Some(model) = self.session_model(from, user) {
-            lock(&self.model_overrides).insert((to.to_owned(), user.to_owned()), model);
-        }
+/// Keep (`None`: forget) the owner's model for a session; whether there is
+/// such a session.
+async fn set_session_model(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+    model: Option<&str>,
+) -> Result<bool, String> {
+    if !is_uuid(session) {
+        return Ok(false);
     }
-
-    /// Drop every user's override of these sessions.
-    pub(crate) fn forget_session_models(&self, sessions: &[String]) {
-        lock(&self.model_overrides).retain(|(session, _), _| !sessions.contains(session));
-    }
+    sqlx::query(
+        "UPDATE sessions SET context = (coalesce(context, '{}'::jsonb) - 'modelChoice')
+                || jsonb_strip_nulls(jsonb_build_object('modelChoice', $3::text)), updated_at = now()
+         WHERE id = $1::uuid AND user_id::text = $2",
+    )
+    .bind(session)
+    .bind(user)
+    .bind(model)
+    .execute(db)
+    .await
+    .map(|r| r.rows_affected() > 0)
+    .map_err(|e| e.to_string())
 }
 
 async fn enabled_models(
@@ -1217,6 +1237,27 @@ impl From<NotStarted> for String {
             NotStarted::Other(why) => why,
         }
     }
+}
+
+/// Create the session a command belongs to if its client only picked the id.
+async fn ensure_session(
+    state: &crate::AppState,
+    ctx: &Ctx<'_>,
+    session: &str,
+) -> Result<(), String> {
+    if is_uuid(session) {
+        resolve_session(
+            state,
+            ctx.db,
+            session,
+            ctx.user,
+            ctx.client_type,
+            ctx.workspace,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// `resolveSession` of a uuid: the caller's existing chat, or a new one in

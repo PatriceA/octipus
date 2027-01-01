@@ -240,7 +240,8 @@ keeps a long session's prefix stable:
 - **The root agent's model** stays the same for the whole conversation. The
   first message selects the lane (`conversation_lane`, stored as
   `context.modelLane`), and later messages keep it, whatever they are about.
-  Only the user changes the model: with `/model`, by binding the lane to
+  Only the user changes the model: with `/model` (kept with the chat, also
+  after a restart), by binding the lane to
   another model, or with `/clear`, which starts a new conversation. Agents the
   chat starts still run on the lanes of their own work.
 

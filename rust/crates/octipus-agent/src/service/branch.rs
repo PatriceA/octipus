@@ -19,7 +19,7 @@ use crate::session_compaction::{checkpoint_of, through_of};
 
 /// The settings of a session that hold for a branch of it. The rest of a
 /// context is the state of one conversation's runs.
-const KEPT: [&str; 7] = [
+const KEPT: [&str; 8] = [
     "devMode",
     "projectPath",
     "projectName",
@@ -27,6 +27,7 @@ const KEPT: [&str; 7] = [
     "cliOverrides",
     "planMode",
     "tokenBudget",
+    "modelChoice",
 ];
 /// Conversations that are not only the user's own chat.
 const NOT_A_CHAT: [&str; 3] = ["companionSupervisor", "companionMaintenance", "remoteRoom"];

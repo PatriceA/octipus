@@ -65,7 +65,8 @@ labels reflect blast radius, not contract guarantees.
   on it until you choose another with `/model`, bind the lane to another model or
   send `/clear`. Until now each message could move the chat to another model, which
   then read the whole conversation again without its prompt cache. An existing chat
-  keeps the model its next message selects.
+  keeps the model its next message selects. A `/model` choice is now saved with the
+  chat, so it also survives a restart and completing the chat.
 - **Chats that begin with a slash command** work with CLI models. Claude Code read a
   chat that opened with `/model` as its own command and answered "Model … not found".
 - **SSH without `ssh-add`.** With `security.shellSshAgent` on, shell commands can use

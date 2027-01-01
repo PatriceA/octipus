@@ -293,9 +293,6 @@ pub struct Dispatcher {
     permissions: Arc<PermissionManager>,
     turns: SessionTurns,
     chat: OnceLock<Arc<dyn ChatFrames>>,
-    /// `/model` overrides of a session's root model, by `(session, user)`
-    /// (`session-model-override.ts`, in memory as in Node).
-    model_overrides: Mutex<HashMap<(String, String), String>>,
     /// `(session, user)` pairs in voice mode (`AgentService.setVoiceMode`).
     // ponytail: kept here until the voice gate of `handleMessage` is ported
     // (b04ea41d deviation); it then moves into the AgentService.
@@ -386,7 +383,6 @@ impl Dispatcher {
             permissions,
             turns,
             chat: OnceLock::new(),
-            model_overrides: Mutex::default(),
             voice: Mutex::default(),
             voice_tail: Mutex::default(),
             docs: tokio::sync::OnceCell::new(),

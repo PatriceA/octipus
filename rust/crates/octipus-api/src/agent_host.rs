@@ -51,6 +51,7 @@ use serde_json::Value;
 use sqlx::PgPool;
 
 use crate::AppState;
+use crate::gateway::handlers::commands::session_model;
 use crate::gateway::handlers::compaction::local_row_instead;
 use crate::protection_policy::{CONFIDENTIAL, Policy, SET_UP};
 use crate::routes::voice::reply::provider_for;
@@ -1029,10 +1030,8 @@ pub(crate) async fn chosen_row(
     user: &str,
     session_id: &str,
 ) -> Result<Option<ModelConfigRow>, String> {
-    let Some(name) = state
-        .gateway_handler()
-        .and_then(|d| d.session_model(session_id, user))
-    else {
+    let db = state.db().map_err(|e| e.to_string())?;
+    let Some(name) = session_model(db, session_id, user).await? else {
         return Ok(None);
     };
     let row = named_row(registry, who, user, &name).await?;

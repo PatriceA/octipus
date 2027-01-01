@@ -982,7 +982,7 @@ async fn commands_answer_with_node_texts() {
 }
 
 /// `/model` on the socket sets the override the root turn reads (the REST
-/// command port runs on the same handler), for its session and user only.
+/// command port runs on the same handler), kept with its session.
 #[tokio::test]
 async fn model_command_sets_the_override_turns_read() {
     let (_pg, pool) = world().await;
@@ -994,11 +994,12 @@ async fn model_command_sets_the_override_turns_read() {
     .unwrap();
     let f = front(&pool, &[]).await;
     let mut ws = open(&f, "admin-token", &mut vec![]).await;
-    let seen = |user: &str| {
-        f.state
-            .gateway_handler()
+    let seen = async || -> Option<String> {
+        sqlx::query_scalar("SELECT context->>'modelChoice' FROM sessions WHERE id = $1::uuid")
+            .bind(SESSION)
+            .fetch_one(&pool)
+            .await
             .unwrap()
-            .session_model(SESSION, user)
     };
     let r = command(
         &mut ws,
@@ -1009,14 +1010,31 @@ async fn model_command_sets_the_override_turns_read() {
         result(&r).starts_with("Root agent model switched to `llama3:8b`"),
         "{r}"
     );
-    assert_eq!(seen(ADMIN).as_deref(), Some("Mine"));
-    assert_eq!(seen(BOB), None);
+    assert_eq!(seen().await.as_deref(), Some("Mine"));
     command(
         &mut ws,
         json!({"name": "model", "sessionId": SESSION, "args": {"a": "clear"}}),
     )
     .await;
-    assert_eq!(seen(ADMIN), None);
+    assert_eq!(seen().await, None);
+
+    // Chosen before the first message: the TUI has only picked the id.
+    let r = command(
+        &mut ws,
+        json!({"name": "model", "sessionId": FRESH, "args": {"a": "mine"}}),
+    )
+    .await;
+    assert!(
+        result(&r).starts_with("Root agent model switched to"),
+        "{r}"
+    );
+    let kept: String =
+        sqlx::query_scalar("SELECT context->>'modelChoice' FROM sessions WHERE id = $1::uuid")
+            .bind(FRESH)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kept, "Mine");
     pool.close().await;
 }
 

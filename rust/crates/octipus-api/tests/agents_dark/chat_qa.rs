@@ -1837,7 +1837,7 @@ async fn the_model_command_switches_the_turns_model_until_cleared() {
     turn(&app, say("/model clear")).await;
     assert_eq!(ran(say("back to normal")).await, ["first-model"]);
 
-    // The override goes with the session.
+    // The choice stays with the session, also once it was completed.
     turn(&app, say("/model second-model")).await;
     let (status, done) = send(
         &app,
@@ -1848,7 +1848,7 @@ async fn the_model_command_switches_the_turns_model_until_cleared() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{done}");
-    assert_eq!(ran(say("starting over")).await, ["first-model"]);
+    assert_eq!(ran(say("starting over")).await, ["second-model"]);
 
     turn(&app, say("/model second-model")).await;
     sqlx::query("UPDATE model_config SET is_enabled = false WHERE name = 'second-model'")
