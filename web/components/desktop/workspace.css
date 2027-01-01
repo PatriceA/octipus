@@ -188,7 +188,7 @@
   max-width: min(30rem, calc(100vw - 1.5rem));
 }
 
-.workspace-shell {
+:where(:root:not([data-design]), :root[data-design=ocean]) .workspace-shell {
   --desk-radius: 1.15rem;
   --desk-glass: #f4fcfbfa;
   --font-sans: system-ui, sans-serif;
@@ -204,7 +204,7 @@
   font-family: var(--font-sans);
 }
 
-.dark .workspace-shell {
+.dark:where(:not([data-design]), [data-design=ocean]) .workspace-shell {
   --desk-glass: #08232ef2;
   --color-background: #08232e;
   --color-surface: #0b2934;
@@ -261,7 +261,7 @@
 
 .workspace-search input::placeholder,
 .workspace-search input + svg,
-.workspace-search > div > svg { color: #c4dedf; }
+.workspace-search > div > svg { color: var(--home-detail, #c4dedf); }
 
 .workspace-search:focus-within { width: min(32rem, 48%); }
 .workspace-search:focus-within input { border-color: #9edbd1; }
@@ -283,7 +283,7 @@
 .workspace-account > .relative > button > div > p { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
 
 @media (max-width: 800px) {
-  .workspace-shell { --desk-radius: 0.875rem; }
+  :where(:root:not([data-design]), :root[data-design=ocean]) .workspace-shell { --desk-radius: 0.875rem; }
   .workspace-surface { padding-inline: 0.5rem; }
   .workspace-desktop-header { margin-block: 0.375rem; }
   .workspace-search { width: 2.5rem; flex-shrink: 0; }

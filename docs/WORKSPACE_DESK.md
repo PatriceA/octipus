@@ -201,7 +201,11 @@ failed and stale lists, next to settings discovery and the existing page flows.
 
 ## Appearance
 
-Use the sun/moon control in the top bar for an immediate switch, or Settings → Appearance for Light, Dark, or Follow device. The selection is saved per browser, follows navigation and applies before the sign-in screen paints. Follow device tracks operating-system appearance changes; an explicit choice stays fixed. Other tabs in the same browser follow the saved choice.
+Open **Settings → Personal → Appearance** and choose a preview under **Workspace theme**. Ocean is the default. Full Pink, Pixel City, Fire and Jade Forest each have their own wallpaper, colors, typography and window shapes. The change takes effect immediately. Choose Ocean again to restore the original look. Your companion keeps its own appearance.
+
+Choose **Light**, **Dark** or **Follow device** under **Display mode**. The sun or moon in the top bar switches modes without changing the preset. Follow device tracks operating system changes.
+
+Both choices are saved in this browser, apply before sign-in and update other open tabs. Select a theme separately on each device.
 
 Session headers use a consistent reading font, a prominent conversation title and compact secondary environment, cost and skills controls. The repetitive spawned-agent strip has been removed; run details remain available in the activity views.
 

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, BookOpen, MessageSquare, Plus, Sun, CircleAlert, Code2 } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { useTheme } from '@/lib/theme';
 import { useNeedsYou } from '@/lib/needs-you';
 import { createSession } from '@/components/chat/create-session';
 import { launcherSessionsKey } from './launcher-sessions';
@@ -23,6 +24,7 @@ import { todayParts } from '../../../src/shared/tasks/smart-lists';
 import { workspaceDeskSchema } from '../../../src/shared/workspace-desk';
 
 export function DesktopHome() {
+  const { design } = useTheme();
   const { user } = useAuth();
   const { activeWorkspace, access } = useWorkspace();
   const pageOn = usePageOn();
@@ -67,7 +69,7 @@ export function DesktopHome() {
 
   return <section className="workspace-home" aria-label="Desktop">
     <button className="workspace-home-toggle" type="button" onClick={() => setEmpty(value => !value)}>
-      {empty ? 'Show workspace' : 'Show empty ocean'}
+      {empty ? 'Show workspace' : design === 'ocean' ? 'Show empty ocean' : 'Show wallpaper'}
     </button>
     {!empty && <div className="workspace-home-content">
       <p className="workspace-date">
@@ -83,7 +85,7 @@ export function DesktopHome() {
             <MessageSquare size={19} aria-hidden />Continue your draft<ArrowRight size={17} aria-hidden />
           </SessionLink>
           : <StartChat key={activeWorkspace.id} workspaceId={activeWorkspace.id} />)}
-        {personal && <Link className={guidePrimary ? 'workspace-home-action primary' : 'flex min-h-11 w-fit items-center gap-2 text-sm text-[#c2e0db] hover:underline'} href="/onboarding">
+        {personal && <Link className={guidePrimary ? 'workspace-home-action primary' : 'flex min-h-11 w-fit items-center gap-2 text-sm text-[color:var(--home-detail,#c2e0db)] hover:underline'} href="/onboarding">
           <BookOpen size={16} aria-hidden />
           {user?.isAdmin ? 'Setup guide' : guidePrimary && !memberSetup.isPending ? 'Get help starting a chat' : 'Getting started'}
           {guidePrimary && <ArrowRight size={17} aria-hidden />}
@@ -95,7 +97,7 @@ export function DesktopHome() {
         </SessionLink>)}
         {canSeeToday && <Link className="workspace-home-action" href="/today">
           <Sun size={19} aria-hidden />Today
-          {remaining !== undefined && <span className="text-sm text-[#c2e0db]">{remaining} {remaining === 1 ? 'to-do' : 'to-dos'} left</span>}
+          {remaining !== undefined && <span className="text-sm text-[color:var(--home-detail,#c2e0db)]">{remaining} {remaining === 1 ? 'to-do' : 'to-dos'} left</span>}
           <ArrowRight size={17} aria-hidden />
         </Link>}
         {remote && pageOn('/rooms') && <Link className="workspace-home-action" href="/rooms">

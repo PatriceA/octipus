@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Appearance
+
+- Choose Ocean, Full Pink, Pixel City, Fire or Jade Forest in Settings → Appearance. Each preset pairs workspace and sign-in artwork with its own colors, typography and controls. The browser remembers the preset separately from light, dark or device mode.
+
 ### Companion and chat
 
 - **New request** starts a fresh Companion conversation with its configured

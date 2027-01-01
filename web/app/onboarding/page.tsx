@@ -20,7 +20,7 @@ export default function OnboardingPage() {
   useEffect(() => { heading.current?.focus(); }, [personal, examples]);
 
   return (
-    <main aria-label="Page content" className="min-h-dvh bg-background dark:bg-[url('/desktop-ocean.webp')] bg-center bg-cover px-3 py-5 text-on-surface sm:p-8">
+    <main aria-label="Page content" className="guide-wallpaper min-h-dvh bg-background dark:bg-[url('/desktop-ocean.webp')] bg-center bg-cover px-3 py-5 text-on-surface sm:p-8">
       <div className="mx-auto w-full max-w-4xl space-y-5 rounded-3xl bg-surface p-4 shadow-xl sm:p-7 font-sans">
         <PageHeader
           className="[&_h1]:font-serif [&_h1]:text-3xl [&_h1]:font-normal"
