@@ -1524,6 +1524,12 @@ fn browser_popup_tabs_respect_context_ownership() {
             owner.clone(),
         )?;
         assert_eq!(result["url"], displayed);
+        let next = run(
+            "navigate",
+            json!({"pageId":popup["pageId"], "url":url}),
+            owner.clone(),
+        )?;
+        assert_eq!(next["url"], url);
         run("close", json!({ "pageId": popup["pageId"] }), owner)?;
         Ok(())
     };

@@ -765,7 +765,13 @@ impl<H: BrowserHost> Browser<H> {
                 id
             };
             let url = display_url(&target.url);
-            let title = target.title.replace(&target.url, &url);
+            // While loading, Chromium can title a tab with only part of
+            // the callback URL. Do not copy that provisional title.
+            let title = if url == target.url {
+                &target.title
+            } else {
+                &url
+            };
             tabs.push(json!({ "pageId": id, "url": url, "title": title }));
         }
         state
@@ -1539,6 +1545,11 @@ pub(crate) async fn goto(
     url: &str,
     timeout_ms: u64,
 ) -> Result<Option<chromiumoxide::cdp::browser_protocol::network::Response>, String> {
+    // Chromium does not commit a new document when revisiting the same
+    // fragment. Waiting for a load event in this case would time out.
+    if url.contains('#') && url_of(page).await.is_ok_and(|current| current == url) {
+        return Ok(None);
+    }
     let mut responses = page
         .event_listener::<EventResponseReceived>()
         .await
