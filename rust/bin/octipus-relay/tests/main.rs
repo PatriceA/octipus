@@ -317,6 +317,36 @@ fn message(id: i64, chat: i64, text: &str) -> Value {
 }
 
 #[tokio::test]
+async fn telegram_refuses_an_unknown_token_before_reading_the_body() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let pg = common::Pg::start();
+    let relay = Relay::connect(&pg.url, "https://relay.test".into())
+        .await
+        .unwrap()
+        .with_telegram("x".into(), "http://127.0.0.1:1");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(octipus_relay::serve(
+        relay,
+        listener,
+        std::future::pending(),
+    ));
+    // The announced body never comes.
+    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+    s.write_all(
+        b"POST /tg/botwrong/sendPhoto HTTP/1.1\r\nHost: x\r\nContent-Length: 19000000\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut head = [0u8; 12];
+    tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut head))
+        .await
+        .expect("answered without the body")
+        .unwrap();
+    assert_eq!(&head, b"HTTP/1.1 401");
+}
+
+#[tokio::test]
 #[allow(clippy::too_many_lines)] // one scenario, in order
 async fn telegram_link_forward_refuse_and_unlink() {
     let pg = common::Pg::start();

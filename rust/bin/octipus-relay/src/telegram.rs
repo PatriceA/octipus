@@ -19,8 +19,8 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -196,7 +196,6 @@ pub(crate) fn router(relay: &Relay) -> Option<Router> {
         Router::new()
             .route("/tg/{bot}/{method}", post(api))
             .route("/tg/file/{bot}/{*path}", get(file))
-            .layer(DefaultBodyLimit::max(MAX_UPLOAD))
             .merge(authed)
             .with_state(relay.clone()),
     )
@@ -638,7 +637,7 @@ async fn api(
     State(relay): State<Relay>,
     Path((bot_token, method)): Path<(String, String)>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let Some(bot) = relay.telegram.clone() else {
         return tg_err(404, "Not Found");
@@ -646,6 +645,10 @@ async fn api(
     let i = match caller(&relay, &bot_token).await {
         Ok(i) => i,
         Err(r) => return r,
+    };
+    // Read only now: an unknown token must not make the relay buffer an upload.
+    let Ok(body) = axum::body::to_bytes(body, MAX_UPLOAD).await else {
+        return tg_err(413, "Request Entity Too Large");
     };
     let ct = headers
         .get(header::CONTENT_TYPE)
