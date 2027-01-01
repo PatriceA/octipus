@@ -220,6 +220,12 @@ fn discover_chromium(
     system: &[&str],
     cache: Option<&FsPath>,
 ) -> Result<PathBuf, String> {
+    const NAMES: &[&str] = &[
+        "chromium",
+        "chromium-browser",
+        "google-chrome-stable",
+        "google-chrome",
+    ];
     if let Some(explicit) = explicit {
         let path = FsPath::new(explicit);
         return (path.is_absolute() && executable(path))
@@ -231,12 +237,6 @@ fn discover_chromium(
                 )
             });
     }
-    const NAMES: &[&str] = &[
-        "chromium",
-        "chromium-browser",
-        "google-chrome-stable",
-        "google-chrome",
-    ];
     NAMES
         .iter()
         .flat_map(|name| {

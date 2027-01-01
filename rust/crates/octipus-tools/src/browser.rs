@@ -68,7 +68,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 use crate::credential_redaction::redact_credential_data;
-use crate::egress_proxy::{self, EGRESS_REFUSED_HEADER, EgressProxy, ProxyOptions};
+use crate::egress_proxy::{self, EGRESS_REFUSED_HEADER, EgressProxy};
 use crate::git::{EgressJudge, EgressTarget, egress_denied, js_string};
 use crate::permissions::{Level, Permission};
 use crate::tool_media::{TOOL_MEDIA_KEY, keep_tool_image};
@@ -310,14 +310,13 @@ impl<H: BrowserHost> Browser<H> {
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
         let mut state = self.state.lock().await;
-        let owner = owner(ctx);
-        // The wrapper of `registerTool`: which context the call touches.
-        let page_id = args.get("pageId").and_then(Value::as_str);
-        let context = if let Some(id) = page_id.filter(|id| state.pages.contains_key(*id)) {
-            Some(self.get_page(&mut state, id, ctx)?.context)
-        } else if truthy(args.get("contextId")) {
-            let key = format!("{owner}:{}", js_string(&args["contextId"]));
-            state.named.get(&key).copied()
+        let page_id = args.get("pageId").map(js_string).unwrap_or_default();
+        // Open uses only the named context. Every other handler resolves
+        // the page ID with the same coercion used at the call boundary.
+        let context = if name == "open" {
+            named_context_key(args, ctx).and_then(|key| state.named.get(&key).copied())
+        } else if state.pages.contains_key(&page_id) {
+            Some(self.get_page(&mut state, &page_id, ctx)?.context)
         } else {
             None
         };
@@ -333,7 +332,10 @@ impl<H: BrowserHost> Browser<H> {
                 ));
             }
         }
-        let result = self.handle(&mut state, name, args, ctx).await.map_err(|e| {
+        let prior_mask = context
+            .and_then(|c| state.contexts.get(&c))
+            .and_then(|c| c.protected.clone());
+        let result = self.handle(&mut state, name, &page_id, args, ctx).await.map_err(|e| {
             // A call cut short by Chromium exiting names the exit, not the
             // dropped CDP channel (Playwright's "Target … closed").
             match state.chromium.as_ref().and_then(Running::exited) {
@@ -345,7 +347,8 @@ impl<H: BrowserHost> Browser<H> {
         });
         let mask = context
             .and_then(|c| state.contexts.get(&c))
-            .and_then(|c| c.protected.clone());
+            .and_then(|c| c.protected.clone())
+            .or(prior_mask);
         match (result, mask) {
             (Ok(v), Some(mask)) => Ok(redact_credential_data(&v, &mask)),
             (Ok(v), None) => Ok(v),
@@ -361,29 +364,27 @@ impl<H: BrowserHost> Browser<H> {
         &self,
         state: &mut State,
         name: &str,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let page_id = || args.get("pageId").map(js_string).unwrap_or_default();
         let s = |k: &str| args.get(k).map(js_string).unwrap_or_default();
         match name {
-            "fill_login" => self.fill_login(state, args, ctx).await,
+            "fill_login" => self.fill_login(state, page_id, args, ctx).await,
             "open" => self.open(state, args, ctx).await,
-            "navigate" => self.navigate(state, args, ctx).await,
-            "list_tabs" => self.list_tabs(state, &page_id(), ctx).await,
+            "navigate" => self.navigate(state, page_id, args, ctx).await,
+            "list_tabs" => self.list_tabs(state, page_id, ctx).await,
             "close" => {
-                let id = page_id();
-                if state.pages.contains_key(&id) {
-                    self.get_page(state, &id, ctx)?;
-                    if let Some(open) = state.pages.remove(&id) {
+                if state.pages.contains_key(page_id) {
+                    self.get_page(state, page_id, ctx)?;
+                    if let Some(open) = state.pages.remove(page_id) {
                         self.close_page(state, open).await.map_err(failed)?;
                     }
                 }
                 Ok(json!({ "closed": args.get("pageId") }))
             }
             _ => {
-                let id = page_id();
-                let page = self.get_page(state, &id, ctx)?.page.clone();
+                let page = self.get_page(state, page_id, ctx)?.page.clone();
                 match name {
                     "observe" => injected::observe(&page).await,
                     "click" => {
@@ -396,7 +397,9 @@ impl<H: BrowserHost> Browser<H> {
                             "page.click",
                         )
                         .await?;
-                        Ok(json!({ "clicked": args.get("selector"), "url": url_of(&page).await? }))
+                        Ok(
+                            json!({ "clicked": args.get("selector"), "url": displayed_url_of(&page).await? }),
+                        )
                     }
                     "type" => {
                         let sel = s("selector");
@@ -557,7 +560,7 @@ impl<H: BrowserHost> Browser<H> {
                         Ok(json!({
                             "base64": base64::engine::general_purpose::STANDARD.encode(&bytes),
                             "size": bytes.len(),
-                            "url": url_of(&page).await?,
+                            "url": displayed_url_of(&page).await?,
                         }))
                     }
                     other => Ok(json!({ "error": format!("Tool '{ID}__{other}' not found") })),
@@ -569,16 +572,16 @@ impl<H: BrowserHost> Browser<H> {
     async fn fill_login(
         &self,
         state: &mut State,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
-        let id = args.get("pageId").map(js_string).unwrap_or_default();
-        if ctx.in_space || !state.pages.contains_key(&id) {
+        if ctx.in_space || !state.pages.contains_key(page_id) {
             return Err(failed(
                 "A private browser page owned by this user is required".into(),
             ));
         }
-        let open = self.get_page(state, &id, ctx)?;
+        let open = self.get_page(state, page_id, ctx)?;
         let (page, cid) = (open.page.clone(), open.context);
         if state.contexts.get(&cid).is_some_and(|c| c.scripted) {
             return Err(failed(
@@ -659,9 +662,9 @@ impl<H: BrowserHost> Browser<H> {
         if let Some(reason) = self.guard_url(&url, ctx).await? {
             return Ok(json!({ "error": format!("URL blocked: {reason}") }));
         }
-        let key = truthy(args.get("contextId"))
-            .then(|| format!("{}:{}", owner(ctx), js_string(&args["contextId"])));
-        let (page, cid) = self.page_in(state, key, ctx).await?;
+        let (page, cid) = self
+            .page_in(state, named_context_key(args, ctx), ctx)
+            .await?;
         let judged = state.contexts.get(&cid).is_some_and(|c| c.judged.is_some());
         let blocked = match judge_navigation(
             &page,
@@ -691,7 +694,7 @@ impl<H: BrowserHost> Browser<H> {
                 owner: owner(ctx),
             },
         );
-        let mut out = json!({ "pageId": page_id, "url": url_of(&page).await?, "title": title_of(&page).await? });
+        let mut out = json!({ "pageId": page_id, "url": displayed_url_of(&page).await?, "title": title_of(&page).await? });
         self.add_hints(state, cid, &page, ctx, &mut out).await;
         Ok(out)
     }
@@ -761,7 +764,9 @@ impl<H: BrowserHost> Browser<H> {
                 );
                 id
             };
-            tabs.push(json!({ "pageId": id, "url": target.url, "title": target.title }));
+            let url = display_url(&target.url);
+            let title = target.title.replace(&target.url, &url);
+            tabs.push(json!({ "pageId": id, "url": url, "title": title }));
         }
         state
             .pages
@@ -772,6 +777,7 @@ impl<H: BrowserHost> Browser<H> {
     async fn navigate(
         &self,
         state: &mut State,
+        page_id: &str,
         args: &Map<String, Value>,
         ctx: &ToolContext,
     ) -> Result<Value, ToolError> {
@@ -779,8 +785,7 @@ impl<H: BrowserHost> Browser<H> {
         if let Some(reason) = self.guard_url(&url, ctx).await? {
             return Ok(json!({ "error": format!("URL blocked: {reason}") }));
         }
-        let id = args.get("pageId").map(js_string).unwrap_or_default();
-        let open = self.get_page(state, &id, ctx)?;
+        let open = self.get_page(state, page_id, ctx)?;
         let (page, cid) = (open.page.clone(), open.context);
         let judged = state.contexts.get(&cid).is_some_and(|c| c.judged.is_some());
         let leave = |p: Page| async move {
@@ -806,8 +811,7 @@ impl<H: BrowserHost> Browser<H> {
                 Ok(json!({ "error": format!("URL blocked: {reason}") }))
             }
             Ok(None) => {
-                let mut out =
-                    json!({ "url": url_of(&page).await?, "title": title_of(&page).await? });
+                let mut out = json!({ "url": displayed_url_of(&page).await?, "title": title_of(&page).await? });
                 self.add_hints(state, cid, &page, ctx, &mut out).await;
                 Ok(out)
             }
@@ -833,7 +837,7 @@ impl<H: BrowserHost> Browser<H> {
         if !self.host.decision_model_bound().await {
             return;
         }
-        let url = url_of(page).await.unwrap_or_default();
+        let url = displayed_url_of(page).await.unwrap_or_default();
         let title = title_of(page).await.unwrap_or_default();
         let text = js(
             page,
@@ -904,7 +908,7 @@ impl<H: BrowserHost> Browser<H> {
         } else {
             capture(page, None, false).await?
         };
-        let url = url_of(page).await?;
+        let url = displayed_url_of(page).await?;
         let Some((path, media)) =
             keep_tool_image(&self.config.workspace, ctx, &bytes, "screenshots")?
         else {
@@ -1020,19 +1024,19 @@ impl<H: BrowserHost> Browser<H> {
         // Under an active policy the context is routed through its own proxy.
         let proxy = match egress {
             Some(judge) => {
-                let (judge, cctx, host) = (judge.clone(), ctx.clone(), self.host.clone());
-                let options = ProxyOptions {
-                    decide: Arc::new(move |t: &EgressTarget| judge.refuses(&cctx, t)),
-                    resolve: Arc::new(move |name: String| {
-                        let host = host.clone();
-                        Box::pin(async move { host.resolve(name).await })
-                    }),
-                    is_private: self.host.private_ip(),
-                };
+                let host = self.host.clone();
                 Some(
-                    egress_proxy::start(options)
-                        .await
-                        .map_err(|e| failed(e.to_string()))?,
+                    egress_proxy::start_browser(
+                        Arc::new(move |name: String| {
+                            let host = host.clone();
+                            Box::pin(async move { host.resolve(name).await })
+                        }),
+                        self.host.private_ip(),
+                        Arc::clone(judge),
+                        ctx.clone(),
+                    )
+                    .await
+                    .map_err(|e| failed(e.to_string()))?,
                 )
             }
             None => None,
@@ -1442,6 +1446,11 @@ fn owner(ctx: &ToolContext) -> String {
     )
 }
 
+fn named_context_key(args: &Map<String, Value>, ctx: &ToolContext) -> Option<String> {
+    truthy(args.get("contextId"))
+        .then(|| format!("{}:{}", owner(ctx), js_string(&args["contextId"])))
+}
+
 /// `egressSubjectKey`: who a context was opened for.
 fn subject_key(judge: &dyn EgressJudge, ctx: &ToolContext) -> String {
     json!([ctx.user_id, ID, judge.role(ctx)]).to_string()
@@ -1543,12 +1552,10 @@ pub(crate) async fn goto(
     .await
     {
         Err(_) | Ok(Err(CdpError::Timeout)) => return Err(timeout),
-        // Playwright names the URL as the parser wrote it.
         Ok(Err(other)) => {
-            return Err(format!(
-                "page.goto: {other} at {}",
-                url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
-            ));
+            let at = display_url(url);
+            let detail = other.to_string().replace(url, &at);
+            return Err(format!("page.goto: {detail} at {at}"));
         }
         Ok(Ok(_)) => {}
     }
@@ -1692,6 +1699,80 @@ pub(crate) async fn url_of(page: &Page) -> Result<String, ToolError> {
         .await
         .map(|v| v.as_str().unwrap_or_default().to_owned())
         .map_err(failed)
+}
+
+/// Keep callback credentials and URL user info out of tool results. The
+/// fragment is removed regardless of its format because it can be opaque.
+fn display_url(raw: &str) -> String {
+    let Ok(mut url) = url::Url::parse(raw) else {
+        return String::new();
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return if raw == "about:blank" {
+            raw.to_owned()
+        } else {
+            format!("{}:", url.scheme())
+        };
+    }
+    let _ = url.set_password(None);
+    let _ = url.set_username("");
+    url.set_fragment(None);
+    if let Some(query) = url.query() {
+        let safe = query
+            .split('&')
+            .filter(|pair| {
+                url::form_urlencoded::parse(pair.as_bytes())
+                    .next()
+                    .is_some_and(|(key, _)| !sensitive_query_key(&key))
+            })
+            .collect::<Vec<_>>()
+            .join("&");
+        url.set_query((!safe.is_empty()).then_some(&safe));
+    }
+    url.into()
+}
+
+fn sensitive_query_key(key: &str) -> bool {
+    let key: String = key
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    key.contains("token")
+        || key.contains("password")
+        || key.contains("secret")
+        || key.ends_with("signature")
+        || key.ends_with("credential")
+        || matches!(
+            key.as_str(),
+            "apikey"
+                | "assertion"
+                | "auth"
+                | "authcode"
+                | "authorization"
+                | "authorizationcode"
+                | "code"
+                | "codeverifier"
+                | "key"
+                | "oauthverifier"
+                | "otp"
+                | "passcode"
+                | "passwd"
+                | "pwd"
+                | "relaystate"
+                | "samlrequest"
+                | "samlresponse"
+                | "session"
+                | "sessionid"
+                | "sid"
+                | "sig"
+                | "state"
+                | "ticket"
+        )
+}
+
+async fn displayed_url_of(page: &Page) -> Result<String, ToolError> {
+    url_of(page).await.map(|url| display_url(&url))
 }
 
 pub(crate) async fn title_of(page: &Page) -> Result<String, ToolError> {
@@ -2185,6 +2266,22 @@ fn with_enum(mut schema: Value, prop: &str, values: &[&str]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_display_url_omits_callback_credentials() {
+        assert_eq!(
+            display_url(
+                "https://user:pass@example.org/callback?tab=mine&%63ode=oauth-code&ID_Token=jwt&state=state&x-amz-signature=abc#access_token=secret"
+            ),
+            "https://example.org/callback?tab=mine"
+        );
+        assert_eq!(
+            display_url("https://example.org/path?query=one%20two&tag=1&tag=2#opaque-secret"),
+            "https://example.org/path?query=one%20two&tag=1&tag=2"
+        );
+        assert_eq!(display_url("about:blank"), "about:blank");
+        assert_eq!(display_url("data:text/html,private"), "data:");
+    }
 
     #[tokio::test]
     async fn chromium_probe_requires_an_operative_browser() {

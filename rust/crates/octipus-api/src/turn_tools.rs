@@ -382,8 +382,8 @@ fn browser(
         crate::routes::tool_registry::chromium_executable().unwrap_or_default()
     };
     let key = format!(
-        "{:?}\u{0}{}\u{0}{}",
-        chromium,
+        "{}\u{0}{}\u{0}{}",
+        chromium.display(),
         workspace.root_path,
         policy
             .and_then(|p| serde_json::to_string(p).ok())
@@ -1381,10 +1381,8 @@ pub(crate) async fn executor_with_mode(
     email: bool,
     unattended: bool,
 ) -> Result<ToolExecutor, String> {
-    let native = state
-        .native
-        .as_ref()
-        .ok_or("native route without a database")?;
+    let db = &state.native;
+    let native = db.as_ref().ok_or("native route without a database")?;
     let settings = native
         .settings()
         .current()

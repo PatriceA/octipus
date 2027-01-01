@@ -87,7 +87,7 @@ impl<H: BrowserHost> WebSearch<H> {
         let target = egress_target_of(url)
             .ok_or_else(|| ToolError::Failed("Search provider requires an HTTP(S) URL".into()))?;
         if let Some(judge) = &self.egress
-            && let Some(d) = judge.refuses(ctx, &target)
+            && let Some(d) = judge.refuses_hop(ctx, &target, None)
         {
             return Err(egress_denied(
                 judge.as_ref(),
@@ -127,9 +127,14 @@ impl<H: BrowserHost> WebSearch<H> {
         let available = self.searxng_available.lock().map_or(None, |a| *a);
         if configured && available != Some(false) {
             self.check_provider(&self.config.searxng_url, ctx)?;
-            let outcome = native::searx(&self.config, q, time)
-                .await
-                .and_then(|data| searxng_answer(query, &data, &max));
+            let outcome = native::searx(
+                &self.config,
+                q,
+                time,
+                self.egress.as_deref().map(|j| (j, ctx)),
+            )
+            .await
+            .and_then(|data| searxng_answer(query, &data, &max));
             if let Ok(mut a) = self.searxng_available.lock() {
                 *a = Some(outcome.is_ok());
             }
@@ -146,12 +151,28 @@ impl<H: BrowserHost> WebSearch<H> {
         }
         if brave_enabled() {
             self.check_provider(native::BRAVE, ctx)?;
-            match native::brave(q, limit, time).await {
+            match native::brave(q, limit, time, self.egress.as_deref().map(|j| (j, ctx))).await {
                 Ok(v) => return Ok(v),
                 Err(err) if !allow_fallback => return Err(ToolError::Failed(err)),
                 Err(err) => tracing::warn!(%err,"Brave Search unavailable"),
             }
         }
+        self.public_search(q, limit, time, ctx, allow_fallback)
+            .await
+    }
+
+    async fn public_search(
+        &self,
+        q: &str,
+        limit: usize,
+        time: &str,
+        ctx: &ToolContext,
+        allow_fallback: bool,
+    ) -> Result<Value, ToolError> {
+        let configured = !self.config.searxng_url.is_empty();
+        let max = json!(limit);
+        let query = json!(q);
+        let query = Some(&query);
         let browser = !self.browser.chromium_missing();
         if !configured || !browser || !time.is_empty() {
             if time.is_empty() {
@@ -325,7 +346,7 @@ impl<H: BrowserHost> WebSearch<H> {
         // `precheckEgressUrl` / `enforceEgressForUrl`, judged by name.
         if let Some(judge) = &self.egress
             && let Some(target) = egress_target_of(&url)
-            && let Some(d) = judge.refuses(ctx, &target)
+            && let Some(d) = judge.refuses_hop(ctx, &target, None)
         {
             return Err(egress_denied(
                 judge.as_ref(),
@@ -349,24 +370,32 @@ impl<H: BrowserHost> WebSearch<H> {
             .get("render")
             .and_then(Value::as_bool)
             .unwrap_or_default();
-        if !render {
+        let fallback = if render {
+            None
+        } else {
             let page = self
                 .native_read(&url, slice_end(&max, 100_000), ctx)
                 .await
                 .map_err(ToolError::Failed)?;
-            if self.browser.chromium_missing()
-                || (page["warning"].is_null() && page["textLength"].as_u64().unwrap_or(0) >= 80)
-            {
+            if self.browser.chromium_missing() || page["warning"].is_null() {
                 return Ok(page);
             }
+            Some(page)
+        };
+        let rendered = async {
+            let (page, cid, proxied) = self.browser.scratch_page(ctx, self.egress.as_ref()).await?;
+            let outcome = self.read_page(&page, &url, &max, proxied, ctx).await;
+            self.browser.release(page, cid).await;
+            outcome.map_err(|err| {
+                tracing::error!(%err, url, "Browser page fetch failed");
+                ToolError::Failed(format!("Failed to fetch page: {err}"))
+            })
         }
-        let (page, cid, proxied) = self.browser.scratch_page(ctx, self.egress.as_ref()).await?;
-        let outcome = self.read_page(&page, &url, &max, proxied, ctx).await;
-        self.browser.release(page, cid).await;
-        outcome.map_err(|err| {
-            tracing::error!(%err, url, "Browser page fetch failed");
-            ToolError::Failed(format!("Failed to fetch page: {err}"))
-        })
+        .await;
+        match (rendered, fallback) {
+            (Err(_), Some(page)) => Ok(page),
+            (result, _) => result,
+        }
     }
 
     /// The `try` body of `fetchPage`: the answer, or what it throws.

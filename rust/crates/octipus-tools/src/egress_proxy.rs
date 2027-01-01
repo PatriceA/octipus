@@ -46,7 +46,8 @@ use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::git::{Denial, EgressTarget};
+use crate::ToolContext;
+use crate::git::{Denial, EgressJudge, EgressTarget};
 
 /// Set on a 403 the egress policy (or the private-address guard) caused.
 pub const EGRESS_REFUSED_HEADER: &str = "x-octipus-egress-refused";
@@ -68,6 +69,8 @@ pub type Resolve = Arc<
 /// The policy's answer for one target: `Some` refuses (`decide` +
 /// `reportEgressDenial`, which the judge owns).
 pub type Decide = Arc<dyn Fn(&EgressTarget) -> Option<Denial> + Send + Sync>;
+
+type DecideResolved = Arc<dyn Fn(&EgressTarget, &[IpAddr]) -> Option<Denial> + Send + Sync>;
 
 /// What the proxy judges with.
 #[derive(Clone)]
@@ -265,6 +268,7 @@ pub fn host_api_headers(
 /// What one proxy serves with: the judge, and a package's routes.
 struct Served {
     options: ProxyOptions,
+    decide_resolved: Option<DecideResolved>,
     plugin: Option<PluginEgress>,
     /// The host API stamp's secret ([`EgressProxy`] holds its registration).
     key: Option<String>,
@@ -324,10 +328,44 @@ type Body = BoxBody<Bytes, hyper::Error>;
 pub async fn start(options: ProxyOptions) -> io::Result<EgressProxy> {
     listen(Arc::new(Served {
         options,
+        decide_resolved: None,
         plugin: None,
         key: None,
     }))
     .await
+}
+
+/// A browser proxy checks the operator's rules against the same addresses
+/// that the proxy resolves and pins for the connection.
+pub(crate) async fn start_browser(
+    resolve: Resolve,
+    is_private: fn(IpAddr) -> bool,
+    judge: Arc<dyn EgressJudge>,
+    ctx: ToolContext,
+) -> io::Result<EgressProxy> {
+    listen(Arc::new(browser_proxy(resolve, is_private, judge, ctx))).await
+}
+
+fn browser_proxy(
+    resolve: Resolve,
+    is_private: fn(IpAddr) -> bool,
+    judge: Arc<dyn EgressJudge>,
+    ctx: ToolContext,
+) -> Served {
+    let (precheck, precheck_context) = (Arc::clone(&judge), ctx.clone());
+    Served {
+        options: ProxyOptions {
+            decide: Arc::new(move |target| precheck.refuses_hop(&precheck_context, target, None)),
+            resolve,
+            is_private,
+        },
+        decide_resolved: Some(Arc::new(move |target, addresses| {
+            let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+            judge.refuses_resolved(&ctx, target, Some(&addresses))
+        })),
+        plugin: None,
+        key: None,
+    }
 }
 
 /// `startEgressProxy` for a plugin package: only `egress.allowed`, plus the
@@ -347,6 +385,7 @@ pub async fn start_plugin(
         .then(|| EgressKey::register(&egress.label));
     let served = Arc::new(Served {
         options,
+        decide_resolved: None,
         key: stamp.as_ref().map(|k| k.key().to_owned()),
         plugin: Some(egress),
     });
@@ -392,6 +431,7 @@ pub async fn start_with_socket(
 ) -> io::Result<EgressProxy> {
     let served = Arc::new(Served {
         options,
+        decide_resolved: None,
         plugin: None,
         key: None,
     });
@@ -706,17 +746,25 @@ pub fn policy_refusal(
     port: u16,
     scheme: &'static str,
 ) -> Option<String> {
-    let target = EgressTarget {
+    (options.decide)(&target(host, port, scheme)).map(|d| refusal_text(&d, port))
+}
+
+fn target(host: &str, port: u16, scheme: &'static str) -> EgressTarget {
+    EgressTarget {
         host: host.to_owned(),
         port: u32::from(port),
         scheme,
-    };
-    (options.decide)(&target)
-        .map(|d| format!("Egress policy denies {}:{port} ({})", d.host, d.rule))
+    }
 }
 
-/// `vet`: resolve once, refuse private addresses, judge again; the address
-/// to connect to or `(status, message)`.
+fn refusal_text(denial: &Denial, port: u16) -> String {
+    format!(
+        "Egress policy denies {}:{port} ({})",
+        denial.host, denial.rule
+    )
+}
+
+/// Resolve a public destination and return the address to connect to.
 ///
 /// # Errors
 /// The host does not resolve, or resolves to a private address.
@@ -725,15 +773,21 @@ pub async fn vet(
     host: &str,
     port: u16,
 ) -> Result<IpAddr, (StatusCode, String)> {
-    let addresses = match (options.resolve)(host.to_owned()).await {
-        Ok(a) => a,
-        Err(err) => {
-            return Err((
-                StatusCode::BAD_GATEWAY,
-                format!("Could not resolve {host}: {err}"),
-            ));
-        }
-    };
+    let (first, _) = vetted_addresses(options, host, port).await?;
+    Ok(first)
+}
+
+async fn vetted_addresses(
+    options: &ProxyOptions,
+    host: &str,
+    port: u16,
+) -> Result<(IpAddr, Vec<IpAddr>), (StatusCode, String)> {
+    let addresses = (options.resolve)(host.to_owned()).await.map_err(|err| {
+        (
+            StatusCode::BAD_GATEWAY,
+            format!("Could not resolve {host}: {err}"),
+        )
+    })?;
     let Some(first) = addresses.first().copied() else {
         return Err((StatusCode::BAD_GATEWAY, format!("Could not resolve {host}")));
     };
@@ -744,10 +798,32 @@ pub async fn vet(
             format!("Host {host} resolves to a private or reserved address ({private}); refused"),
         ));
     }
-    // ponytail: Node judges a second time with the resolved addresses; the
-    // native judge decides by name (see `EgressJudge`), so the answer before
-    // resolution stands. Judge the addresses when the judge takes them.
-    Ok(first)
+    Ok((first, addresses))
+}
+
+impl Served {
+    async fn vet(
+        &self,
+        host: &str,
+        port: u16,
+        scheme: &'static str,
+    ) -> Result<IpAddr, (StatusCode, String)> {
+        let (first, addresses) = vetted_addresses(&self.options, host, port).await?;
+        if let Some(decide) = &self.decide_resolved {
+            let target = target(host, port, scheme);
+            // Any denied address refuses the lookup. An allow on a different
+            // address must also not authorize the pinned connection.
+            let denied = decide(&target, &addresses).or_else(|| {
+                (addresses.len() > 1)
+                    .then(|| decide(&target, std::slice::from_ref(&first)))
+                    .flatten()
+            });
+            if let Some(denial) = denied {
+                return Err((StatusCode::FORBIDDEN, refusal_text(&denial, port)));
+            }
+        }
+        Ok(first)
+    }
 }
 
 async fn serve(
@@ -795,7 +871,7 @@ async fn serve(
             Some(&refused),
         ));
     }
-    let ip = match vet(options, &host, port).await {
+    let ip = match served.vet(&host, port, "http").await {
         Ok(ip) => ip,
         Err((status, message)) => {
             let header = (status == StatusCode::FORBIDDEN).then_some(message.as_str());
@@ -947,7 +1023,7 @@ async fn tunnel(
     if let Some(refused) = policy_refusal(options, &host, port, "https") {
         return text(StatusCode::FORBIDDEN, format!("{refused}\n"), None);
     }
-    let ip = match vet(options, &host, port).await {
+    let ip = match served.vet(&host, port, "https").await {
         Ok(ip) => ip,
         Err((status, message)) => return text(status, format!("{message}\n"), None),
     };
@@ -995,6 +1071,77 @@ mod tests {
         assert_eq!(parse_authority("a:b:443"), None);
         assert_eq!(header_safe("ä\u{1F600}x"), "???x");
         assert_eq!(header_safe(&"a".repeat(400)).len(), 300);
+    }
+
+    #[tokio::test]
+    async fn browser_proxy_enforces_cidr_rules_on_its_resolved_addresses() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use crate::egress_policy::{EgressPolicy, PolicyJudge};
+
+        let policy = serde_json::from_value::<EgressPolicy>(serde_json::json!({
+            "rules": [{ "action": "deny", "cidr": "203.0.114.0/24" }],
+        }))
+        .unwrap();
+        let judge = PolicyJudge::active(policy, "browser", "browser", None)
+            .unwrap()
+            .with_resolver(Box::new(|_| panic!("the proxy owns DNS resolution")));
+        let lookups = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&lookups);
+        let allowed = IpAddr::from([93, 184, 216, 34]);
+        let denied = IpAddr::from([203, 0, 114, 9]);
+        let proxy = browser_proxy(
+            Arc::new(move |host| {
+                counted.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    Ok(if host == "mixed.invalid" {
+                        vec![allowed, denied]
+                    } else {
+                        vec![allowed]
+                    })
+                })
+            }),
+            octipus_models::ssrf::is_private_ip,
+            Arc::new(judge),
+            ToolContext::default(),
+        );
+
+        for (port, scheme) in [(80, "http"), (443, "https")] {
+            assert!(policy_refusal(&proxy.options, "mixed.invalid", port, scheme).is_none());
+            let (status, message) = proxy.vet("mixed.invalid", port, scheme).await.unwrap_err();
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert!(message.contains("203.0.114.0/24"), "{message}");
+            assert_eq!(
+                proxy.vet("allowed.invalid", port, scheme).await,
+                Ok(allowed)
+            );
+        }
+        assert_eq!(lookups.load(Ordering::Relaxed), 4);
+    }
+
+    #[tokio::test]
+    async fn browser_proxy_requires_the_pinned_address_to_be_allowed() {
+        use crate::egress_policy::{EgressPolicy, PolicyJudge};
+
+        let policy = serde_json::from_value::<EgressPolicy>(serde_json::json!({
+            "default": "deny",
+            "rules": [{ "action": "allow", "cidr": "93.184.216.0/24" }],
+        }))
+        .unwrap();
+        let judge = PolicyJudge::active(policy, "browser", "browser", None).unwrap();
+        let allowed = IpAddr::from([93, 184, 216, 34]);
+        let outside = IpAddr::from([203, 0, 114, 9]);
+        let proxy = browser_proxy(
+            Arc::new(move |_| Box::pin(async move { Ok(vec![outside, allowed]) })),
+            octipus_models::ssrf::is_private_ip,
+            Arc::new(judge),
+            ToolContext::default(),
+        );
+
+        assert!(policy_refusal(&proxy.options, "mixed.invalid", 443, "https").is_none());
+        let (status, message) = proxy.vet("mixed.invalid", 443, "https").await.unwrap_err();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(message.contains("default (deny)"), "{message}");
     }
 
     /// shell-egress.test.ts: "the proxy socket answers only a client that

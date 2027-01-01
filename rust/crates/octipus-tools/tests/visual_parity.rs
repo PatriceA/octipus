@@ -713,6 +713,16 @@ fn assert_late_captured(want: &Value, got: &Value) {
 }
 
 fn assert_same(ops: &[Value], want: &Value, got: &Value) {
+    // The Rust server also supports system browsers. Only the install hint changed.
+    let mut want = want.clone();
+    for answer in want.as_array_mut().unwrap() {
+        if let Some(message) = answer["error"].as_str() {
+            answer["error"] = json!(message.replace(
+                "Install the Playwright browsers instead.",
+                "Install Chrome or Chromium on the server."
+            ));
+        }
+    }
     let (want, got) = (want.as_array().unwrap(), got.as_array().unwrap());
     assert_eq!(want.len(), got.len(), "answer count");
     let diffs: Vec<String> = want

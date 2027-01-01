@@ -255,7 +255,18 @@ async fn probe_visual(state: &AppState, native: &Native, browser: &Probe) -> Pro
     if browser.available {
         return browser.clone();
     }
-    if !crate::policy::current().browser_off && state.tool_bridge().status().connected {
+    if !crate::policy::current().browser_off
+        && chromium_executable().is_err()
+        && state.tool_bridge().status().connected
+        && native.settings().current().await.is_some_and(|settings| {
+            settings
+                .service
+                .get("security.egressPolicy")
+                .and_then(|policy| policy.get("requireEnforcement"))
+                .and_then(Value::as_bool)
+                != Some(true)
+        })
+    {
         return Probe {
             available: true,
             ..Probe::default()

@@ -196,7 +196,7 @@ pub(crate) async fn egress(
         }
     };
     let mut paths = vec![
-        json!({ "path": "web fetch (websearch page schema, vision, artifact data sources and collectors, plugin web:read; every redirect hop)", "enforcement": "enforced", "detail": "Judged on the canonical host before it is resolved and on the resolved addresses the connection is pinned to; private addresses refused." }),
+        json!({ "path": "web fetch (websearch providers, page reads and schema, vision, artifact data sources and collectors, plugin web:read; every redirect hop)", "enforcement": "enforced", "detail": "Judged on the canonical host before it is resolved and on the resolved addresses the connection is pinned to; private addresses refused except for the configured SearXNG endpoint." }),
         json!({ "path": "browser pages (browser, websearch search and fetch_page, visual)", "enforcement": "enforced", "detail": "The browser context is routed through an egress proxy: every request (redirect hops, sub-resources, scripts, clicks) is judged before it is sent. Not through it: WebRTC and the browser's DNS prefetch." }),
         json!({ "path": "shell commands", "enforcement": shell_enforcement, "detail": shell_detail }),
         json!({ "path": "git clone/pull/push, github repo_clone", "enforcement": "partial", "detail": "The remote URL git will use (insteadOf applied) is judged with its addresses before git starts; what git then does (HTTP redirects, submodules, LFS) is not." }),
@@ -211,7 +211,7 @@ pub(crate) async fn egress(
         UNJUDGED_CLI_NATIVE_TOOLS.to_owned(),
         "their tools run inside the vendor CLI process",
     ));
-    paths.push(json!({ "path": "github tool API calls, websearch through SearXNG, connections tool requests, plugin host collector fetches, operator-configured MCP servers, SSH execution environments", "enforcement": "not covered", "detail": "Fixed or operator/user-configured destinations (the GitHub API, your SearXNG, a configured connection's approved origin, an approved repository's remotes, servers you configured, a remote host's own network), not judged by the tool policy." }));
+    paths.push(json!({ "path": "github tool API calls, connections tool requests, plugin host collector fetches, operator-configured MCP servers, SSH execution environments", "enforcement": "not covered", "detail": "Fixed or operator/user-configured destinations (the GitHub API, your SearXNG, a configured connection's approved origin, an approved repository's remotes, servers you configured, a remote host's own network), not judged by the tool policy." }));
     if !active {
         for p in &mut paths {
             let detail = str_of(p, "detail").unwrap_or_default().to_owned();

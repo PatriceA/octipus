@@ -1366,6 +1366,70 @@ fn rust_matches_the_recorded_fixture() {
 }
 
 #[test]
+fn browser_saved_login_checks_use_the_executed_context() {
+    if !watchdog(
+        "browser_saved_login_checks_use_the_executed_context",
+        Duration::from_secs(60),
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let answers = rust(
+        &[
+            json!({ "tool": "#session" }),
+            json!({ "tool": "#env", "logins": { "site": {
+            "origin": "http://site.test:{P}",
+            "username": "Fixture Home",
+            "password": "review-secret"
+        } } }),
+            call(
+                "open",
+                json!({ "url": "http://site.test:{P}/form", "contextId": "login" }),
+            ),
+            call(
+                "fill_login",
+                json!({
+                    "credential": "site",
+                    "pageId": "{page:0}",
+                    "usernameSelector": "#user",
+                    "passwordSelector": "#pass"
+                }),
+            ),
+            call(
+                "evaluate",
+                json!({
+                    "pageId": ["{page:0}"],
+                    "script": "document.getElementById('pass').value"
+                }),
+            ),
+            call("open", json!({ "url": "http://site.test:{P}/" })),
+            call(
+                "open",
+                json!({
+                    "url": "http://site.test:{P}/",
+                    "contextId": "login",
+                    "pageId": "{page:1}"
+                }),
+            ),
+        ],
+        dir.path(),
+    );
+    assert_eq!(answers[3]["result"]["filled"], true, "{answers}");
+    assert!(
+        answers[4]["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("saved Login"),
+        "{answers}"
+    );
+    assert_eq!(answers[5]["result"]["title"], "Fixture Home", "{answers}");
+    assert_eq!(
+        answers[6]["result"]["title"], "[REDACTED_CREDENTIAL]",
+        "{answers}"
+    );
+}
+
+#[test]
 fn browser_popup_tabs_respect_context_ownership() {
     if !watchdog(
         "browser_popup_tabs_respect_context_ownership",
@@ -1412,13 +1476,16 @@ fn browser_popup_tabs_respect_context_ownership() {
     let verify = || -> Result<(), Box<dyn std::error::Error>> {
         let url = format!("http://site.test:{}/", fixture.port);
         let first = run("open", json!({ "url": url }), owner.clone())?;
+        let callback =
+            format!("{url}page2?scope=public&code=popup-secret#id_token=fragment-secret");
+        let displayed = format!("{url}page2?scope=public");
         let remote = run("open", json!({ "url": url }), other.clone())?;
         assert!(run("list_tabs", json!({ "pageId": first["pageId"] }), other).is_err());
         run(
             "evaluate",
             json!({
                 "pageId": first["pageId"],
-                "script": "window.open('about:blank'); true"
+                "script": format!("window.open({}); true", json!(callback))
             }),
             owner.clone(),
         )?;
@@ -1429,7 +1496,10 @@ fn browser_popup_tabs_respect_context_ownership() {
                 json!({ "pageId": first["pageId"] }),
                 owner.clone(),
             )?;
-            if tabs["tabs"].as_array().is_some_and(|tabs| tabs.len() > 1) {
+            if tabs["tabs"]
+                .as_array()
+                .is_some_and(|tabs| tabs.iter().any(|tab| tab["url"] == displayed))
+            {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -1441,16 +1511,19 @@ fn browser_popup_tabs_respect_context_ownership() {
             .iter()
             .find(|tab| tab["pageId"] != first["pageId"])
             .ok_or("popup missing")?;
-        assert_eq!(popup["url"], "about:blank");
+        assert_eq!(popup["url"], displayed);
+        assert!(!popup.to_string().contains("popup-secret"));
+        assert!(!popup.to_string().contains("fragment-secret"));
         run("close", json!({ "pageId": first["pageId"] }), owner.clone())?;
-        assert_eq!(
-            run(
-                "get_text",
-                json!({ "pageId": popup["pageId"] }),
-                owner.clone()
-            )?["text"],
-            ""
-        );
+        let result = run(
+            "navigate",
+            json!({
+                "pageId": popup["pageId"],
+                "url": callback
+            }),
+            owner.clone(),
+        )?;
+        assert_eq!(result["url"], displayed);
         run("close", json!({ "pageId": popup["pageId"] }), owner)?;
         Ok(())
     };

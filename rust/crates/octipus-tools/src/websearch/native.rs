@@ -60,6 +60,15 @@ async fn public_get<H: BrowserHost>(
     let check = |hop: &str, ips: Option<&[std::net::IpAddr]>| {
         if let Some(judge) = &group.egress {
             crate::egress_policy::hop_refusal(judge.as_ref(), ctx, ID, hop, ips)?;
+            if let Some(addresses) = ips.filter(|a| a.len() > 1) {
+                crate::egress_policy::hop_refusal(
+                    judge.as_ref(),
+                    ctx,
+                    ID,
+                    hop,
+                    Some(&addresses[..1]),
+                )?;
+            }
         }
         Ok(())
     };
@@ -95,17 +104,57 @@ pub fn brave_enabled() -> bool {
 
 pub(super) const BRAVE: &str = "https://api.search.brave.com/res/v1/web/search";
 
-pub(super) async fn brave(query: &str, limit: usize, time: &str) -> Result<Value, String> {
+type Policy<'a> = Option<(&'a dyn super::EgressJudge, &'a ToolContext)>;
+
+// Configured providers may be on an internal network. Pin the exact DNS
+// answer used for the policy decision and refuse redirects to other hosts.
+async fn provider_client(
+    url: &str,
+    seconds: u64,
+    policy: Policy<'_>,
+) -> Result<reqwest::Client, String> {
+    let endpoint = Url::parse(url).map_err(|_| "Invalid provider address")?;
+    let host = endpoint.host_str().ok_or("Missing provider host")?;
+    let ips = tokio::time::timeout(
+        Duration::from_secs(5),
+        system_resolve(host.trim_matches(['[', ']']).to_owned()),
+    )
+    .await
+    .map_err(|_| "Provider DNS timeout")?
+    .map_err(|_| "Provider DNS failed")?;
+    if ips.is_empty() {
+        return Err("No provider addresses".into());
+    }
+    if let Some((judge, ctx)) = policy {
+        crate::egress_policy::hop_refusal(judge, ctx, ID, url, Some(&ips))?;
+        for ip in &ips {
+            crate::egress_policy::hop_refusal(judge, ctx, ID, url, Some(std::slice::from_ref(ip)))?;
+        }
+    }
+    let addresses: Vec<_> = ips
+        .into_iter()
+        .map(|ip| std::net::SocketAddr::new(ip, 0))
+        .collect();
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .timeout(Duration::from_secs(seconds))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+pub(super) async fn brave(
+    query: &str,
+    limit: usize,
+    time: &str,
+    policy: Policy<'_>,
+) -> Result<Value, String> {
     let key = std::env::var("OCTIPUS_BRAVE_SEARCH_KEY").map_err(|_| "Brave Search key missing")?;
     let mut token = reqwest::header::HeaderValue::from_str(key.trim())
         .map_err(|_| "Invalid Brave Search key")?;
     token.set_sensitive(true);
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(8))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = provider_client(BRAVE, 8, policy).await?;
     let mut request = client
         .get(BRAVE)
         .header("X-Subscription-Token", token)
@@ -384,7 +433,9 @@ impl<H: BrowserHost> WebSearch<H> {
         let full = js::utf16_len(text);
         let clipped = &text[..js::utf16_to_byte(text, limit.min(full)).min(text.len())];
         let mut result = json!({"url":page.url,"title":title,"text":clipped,"textLength":js::utf16_len(clipped),"truncated":full>limit,"publishedAt":published,"extraction":"http"});
-        if text.is_empty() || (full < 800 && bot_wall(text)) {
+        if matches!(page.mime.as_str(), "text/html" | "application/xhtml+xml")
+            && (text.is_empty() || (full < 800 && bot_wall(text)))
+        {
             result["warning"] = json!(
                 "Empty page or access challenge. Try another source or render with Chromium."
             );
@@ -393,7 +444,12 @@ impl<H: BrowserHost> WebSearch<H> {
     }
 }
 
-pub(super) async fn searx(config: &WebSearchConfig, q: &str, time: &str) -> Result<Value, String> {
+pub(super) async fn searx(
+    config: &WebSearchConfig,
+    q: &str,
+    time: &str,
+    policy: Policy<'_>,
+) -> Result<Value, String> {
     let mut params = super::searxng_params(q, config.searxng_engines.as_deref());
     if !time.is_empty() {
         params.push_str("&time_range=");
@@ -403,12 +459,7 @@ pub(super) async fn searx(config: &WebSearchConfig, q: &str, time: &str) -> Resu
         "{}/search?{params}",
         config.searxng_url.trim_end_matches('/')
     );
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = provider_client(&url, 5, policy).await?;
     let page = read(
         client
             .get(url)
@@ -426,14 +477,14 @@ pub(super) async fn searx(config: &WebSearchConfig, q: &str, time: &str) -> Resu
 pub async fn probe() -> Result<(), String> {
     let config = WebSearchConfig::from_env();
     if !config.searxng_url.is_empty() {
-        let data = searx(&config, PROBE, "").await?;
+        let data = searx(&config, PROBE, "", None).await?;
         if data["results"].as_array().is_some_and(|a| !a.is_empty()) {
             return Ok(());
         }
         return Err("SearXNG returned no results".into());
     }
     if brave_enabled() {
-        return brave(PROBE, 3, "").await.map(|_| ());
+        return brave(PROBE, 3, "", None).await.map(|_| ());
     }
     let req = Request {
         method: "GET".into(),

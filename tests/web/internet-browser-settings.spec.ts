@@ -6,7 +6,7 @@ test('finds Internet & browser settings and refreshes saved results only on requ
   const checkedAt = '2026-12-24T10:00:00.000Z';
   let probes = 0;
   await page.route('**/api/capabilities', route => json(route, 200, [
-    { toolId: 'websearch', available: true, degraded: false, reason: null, checkedAt },
+    { toolId: 'websearch', available: true, degraded: false, reason: probes ? null : 'Mwmbl. Run capability checks to test a live query.', checkedAt },
     { toolId: 'browser', available: probes > 0, degraded: false, reason: probes ? null : 'Chrome or Chromium was not found.', checkedAt },
   ]));
   await page.route('**/api/capabilities/probe', route => {
@@ -21,13 +21,13 @@ test('finds Internet & browser settings and refreshes saved results only on requ
   await expect(page.getByRole('heading', { name: 'Internet & browser', exact: true })).toBeVisible();
   const checks = page.getByRole('region', { name: 'Installation checks' });
   await expect(checks.getByText('Chrome or Chromium was not found.')).toBeVisible();
-  await expect(checks.getByText('Available', { exact: true })).toBeVisible();
+  await expect(checks.getByText('Untested', { exact: true })).toBeVisible();
   await expect(checks.getByText('Unavailable', { exact: true })).toBeVisible();
   await expect(page.getByText('SEARXNG_URL', { exact: true })).toBeVisible();
   await expect(page.getByText('OCTIPUS_CHROMIUM_PATH', { exact: true })).toBeVisible();
   await expect(page.getByText('The Octipus Docker image includes Chromium for the server browser.')).toBeVisible();
   const probe = checks.getByRole('button', { name: 'Run capability checks' });
-  await expect(probe).toHaveAccessibleDescription(/Rust programming language documentation/);
+  await expect(probe).toHaveAccessibleDescription(/Rust programming language documentation.*Mwmbl/);
   expect(probes).toBe(0);
   await probe.press('Enter');
   await expect(checks.getByRole('status')).toHaveText('Capability checks updated.');

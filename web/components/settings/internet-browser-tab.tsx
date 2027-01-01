@@ -26,6 +26,7 @@ const checkLabels = [
 
 function capabilityStatus(check: CapabilityCheck | undefined) {
   if (!check) return 'No result';
+  if (check.toolId === 'websearch' && (check.reason?.includes('Live check skipped') || check.reason?.includes('Run capability checks'))) return 'Untested';
   if (!check.available) return 'Unavailable';
   return check.degraded ? 'Degraded' : 'Available';
 }
@@ -45,7 +46,7 @@ function InternetChecks() {
       <h2 id="internet-checks">Installation checks</h2>
       <p className="text-sm text-on-surface-variant" id="internet-check-description">
         Running checks refreshes installation capabilities. The web search check sends the sample query
-        “Rust programming language documentation” to the configured search service or DuckDuckGo.
+        “Rust programming language documentation” to the configured search service or Mwmbl.
       </p>
       <button
         type="button"
