@@ -201,7 +201,7 @@ failed and stale lists, next to settings discovery and the existing page flows.
 
 ## Appearance
 
-Open **Settings → Personal → Appearance** and choose a preview under **Workspace theme**. Ocean is the default. Full Pink, Pixel City, Fire and Jade Forest each have their own wallpaper, colors, typography and window shapes. The change takes effect immediately. Choose Ocean again to restore the original look. Your companion keeps its own appearance.
+Open **Settings → Personal → Appearance** and choose a preview under **Workspace theme**. Ocean is the default. Full Pink, Pixel City, Fire and Jade Forest each have their own wallpaper, colors, typography and window shapes. Basic uses a plain black or white background, monospace headings and muted highlights. The change takes effect immediately. Choose Ocean again to restore the original look. Your companion keeps its own appearance.
 
 Choose **Light**, **Dark** or **Follow device** under **Display mode**. The sun or moon in the top bar switches modes without changing the preset. Follow device tracks operating system changes.
 

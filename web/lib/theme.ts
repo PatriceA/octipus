@@ -8,6 +8,7 @@ export const designs = [
   { id: 'pixel', name: 'Pixel City', image: '/themes/pixel.webp' },
   { id: 'fire', name: 'Fire', image: '/themes/fire.webp' },
   { id: 'jade', name: 'Jade Forest', image: '/themes/jade.webp' },
+  { id: 'basic', name: 'Basic', image: null },
 ] as const;
 type DesignId = typeof designs[number]['id'];
 

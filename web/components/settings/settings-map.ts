@@ -16,7 +16,7 @@ export const desktopSettingsGroups: Array<{
 }> = [
   { id: 'personal', name: 'Personal', description: 'Profile, appearance, alerts and devices', icon: 'user', entries: [
     { title: 'Profile', tab: 'general', scope: 'Account', keywords: 'account username email skill distil offer time zone timezone' },
-    { title: 'Appearance', tab: 'appearance', scope: 'Device', keywords: 'theme dark light mode display colors desktop launcher wallpaper ocean full pink pixel city fire jade forest' },
+    { title: 'Appearance', tab: 'appearance', scope: 'Device', keywords: 'theme dark light mode display colors desktop launcher wallpaper ocean full pink pixel city fire jade forest basic monochrome black white terminal' },
     { title: 'Notifications', tab: 'notifications', scope: ['Account', 'Device'], keywords: 'alerts sound' },
     { title: 'Voice & calls', tab: 'voice', scope: ['Account', 'Device'], keywords: 'Voice & Calls speech microphone dictation transcription hear speak engine whisper kokoro voices phone telephony', module: 'voice', adminWhenOff: true },
     { title: 'Mobile app', tab: 'mobile', scope: 'Device', keywords: 'Mobile App phone android' },

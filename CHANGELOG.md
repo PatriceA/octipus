@@ -9,6 +9,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Appearance
 
+- Choose Basic for a plain black or white workspace with monospace headings and muted highlights.
+
 - Choose Ocean, Full Pink, Pixel City, Fire or Jade Forest in Settings → Appearance. Each preset pairs workspace and sign-in artwork with its own colors, typography and controls. The browser remembers the preset separately from light, dark or device mode.
 
 ### Companion and chat
