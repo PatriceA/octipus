@@ -4,6 +4,7 @@ import * as Pages from '@/page-views';
 const pages = {
   '/today': Pages.TodayPage,
   '/settings': Pages.SettingsPage,
+  '/models': Pages.ModelsPage,
   '/chat': Pages.ChatPage,
   '/tasks': Pages.TasksPage,
   '/my-work': Pages.MyWorkPage,

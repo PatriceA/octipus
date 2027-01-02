@@ -1,3 +1,4 @@
+import { useCompanionPage } from '@/components/companion/open-page';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useState } from 'react';
 import { useRestarting } from '@/components/chat/fresh-conversation';
@@ -41,13 +42,15 @@ function stored(messages: CompanionMessage[], { message, after }: Pick<Outgoing,
  * the page is left, together with the message on its way, and the setters stay
  * with the workspace they came from.
  */
-export function useCompanionConversation({ workspaceId, sessionId, active, shown = active, limit, separateDraft }: {
+export function useCompanionConversation({ workspaceId, sessionId, active, shown = active, limit, separateDraft, onOpenPage }: {
   workspaceId: string; sessionId: string | null | undefined; active: boolean; limit: number;
   /** Whether the user can see it; one that is not on screen leaves the answer to the notification. */
   shown?: boolean;
   /** Work requests have their own drafts, separate from the coordination composer. */
   separateDraft?: boolean;
+  onOpenPage?: () => void;
 }) {
+  const openPage = useCompanionPage();
   const session = sessionId ?? null;
   const restarting = useRestarting(session);
   const [text, setText] = useSessionValue(separateDraft ? 'text' : 'companion-message', session, '');
@@ -140,7 +143,16 @@ export function useCompanionConversation({ workspaceId, sessionId, active, shown
 
   return {
     conversation, messages, text, setText, sending, restarting,
-    send: () => { if (retryMessage === null) return send(text.trim()); },
+    send: () => {
+      if (retryMessage !== null) return;
+      if (sessionId && shown && !sending && !restarting && openPage(text)) {
+        setText('');
+        setError('');
+        onOpenPage?.();
+        return;
+      }
+      return send(text.trim());
+    },
     retry: retryMessage === null ? null : () => send(retryMessage),
     error: error === LOST && unsettled[text.trim()] ? LOST + NOT_TWICE : error,
     /** Sent, and not in `messages` yet. */

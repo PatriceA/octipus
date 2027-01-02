@@ -53,7 +53,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     enabled: false,
   });
   const { conversation, messages, text, setText, sending: busy, restarting, unsent, stillRunning, error, send, retry } = useCompanionConversation({
-    workspaceId, sessionId: id, active: open, limit: 40, separateDraft: showRequest,
+    workspaceId, sessionId: id, active: open, limit: 40, separateDraft: showRequest, onOpenPage: () => setOpen(false),
   });
 
   const sessions = updates ? snapshot.data?.sessions ?? [] : [];
