@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Secrets
+
+- Find provider keys and chat tokens by name. Saved connections now use compact rows with a single masked editor for adding or replacing a credential.
+
 ### Internet and browser
 
 - Read text from the first 50 pages of public PDF links up to 4 MiB. Direct installations need Poppler for PDFs. The Docker image already includes it.

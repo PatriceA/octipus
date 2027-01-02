@@ -226,3 +226,29 @@ test('two-entry authentication header configuration saves named references rathe
  await page.getByRole('button',{name:'Save API connection',exact:true}).click();await expect(page.getByRole('status')).toContainText('proxmox_secret saved');
  expect(config).toMatchObject({auth:{type:'header-template',name:'Authorization',template:'PVEAPIToken=<PROXMOX_TOKEN_ID>=<PROXMOX_SECRET>'}});
 });
+
+test('provider picker uses one blank, disposable field and saves to the right scope', async ({ authenticatedPage: page }) => {
+  const credentials = [{ name: 'openai_api_key' }];
+  await page.route('**/api/vault**', route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toMatchObject({ name: 'anthropic_api_key', value: 'sample', systemLevel: true });
+      credentials.push({ name: 'anthropic_api_key' });
+    }
+    return json(route, 200, { credentials });
+  });
+  await page.goto('/secrets');
+  const section = page.getByRole('region', { name: 'Model provider credentials' });
+  await section.getByRole('button', { name: 'Replace OpenAI' }).click();
+  const field = section.locator('input[type=password]');
+  await field.fill('discard');
+  await field.press('Escape');
+  await expect(field).toHaveCount(0);
+  await section.getByRole('button', { name: 'Add connection' }).click();
+  await section.getByLabel('Find connection').fill('anth');
+  await section.getByRole('button', { name: 'Anthropic' }).click();
+  await expect(field).toHaveValue('');
+  await field.fill('sample');
+  await field.press('Enter');
+  await expect(section.getByRole('button', { name: 'Replace Anthropic' })).toBeVisible();
+  await expect(field).toHaveCount(0);
+});
