@@ -2196,6 +2196,28 @@ async fn a_lost_connection_neither_loses_the_answer_nor_repeats_the_turn() {
             }
         } => {}
     }
+    // Simulate a phone reconnecting after three hours without a heartbeat.
+    // The original turn may already have changed files. Never start it again.
+    let aged = sqlx::query(
+        "UPDATE kv_store SET expires_at = expires_at - interval '3 hours'
+           WHERE key LIKE 'idempotency:chat:%' AND expires_at > now() + interval '23 hours'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(aged.rows_affected(), 1);
+    let stale = keyed(&app, "alice", body.clone()).await;
+    assert_eq!(stale.0, StatusCode::CONFLICT, "{stale:?}");
+    assert_eq!(stale.1["code"], "idempotency_interrupted");
+    assert_eq!(calls(), 1);
+    // Restore the live heartbeat before testing a normal retry. Releasing
+    // the provider alone does not mean the answer has reached the database.
+    exec(
+        &pool,
+        "UPDATE kv_store SET expires_at = now() + interval '1 day'
+         WHERE key LIKE 'idempotency:chat:%'",
+    )
+    .await;
     gate.add_permits(9);
     let (status, reply) = keyed(&app, "alice", body).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
