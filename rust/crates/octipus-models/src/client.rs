@@ -60,6 +60,32 @@ fn unsupported_retention(err: &ClassifiedError) -> bool {
         && (lower.contains("prompt_cache_retention") || lower.contains("prompt_cache_options"))
 }
 
+/// `OpenRouter` models none of whose endpoints take a sampling parameter: sent
+/// without them from then on.
+static NO_SAMPLING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+const SAMPLING_FIELDS: [&str; 2] = ["temperature", "top_p"];
+
+fn has_sampling(body: &Value) -> bool {
+    SAMPLING_FIELDS.iter().any(|f| body.get(f).is_some())
+}
+
+fn strip_sampling(body: &mut Value) {
+    if let Some(o) = body.as_object_mut() {
+        for f in SAMPLING_FIELDS {
+            o.shift_remove(f);
+        }
+    }
+}
+
+/// `provider.require_parameters`, set for tools and JSON answers, also rules
+/// out every endpoint that lacks a mere sampling parameter.
+fn no_endpoint_for_parameters(err: &ClassifiedError) -> bool {
+    err.status == Some(404)
+        && err
+            .message
+            .contains("No endpoints found that can handle the requested parameters")
+}
+
 /// How Node's client for a wire retries a failed request before answering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Retry {
@@ -699,7 +725,8 @@ impl Provider {
 
     /// Send a built request; an `openai` request whose model rejects an
     /// extended cache lifetime is retried once without it (Node's
-    /// `createWithRetentionFallback`).
+    /// `createWithRetentionFallback`), an `openrouter` one no endpoint takes
+    /// with its sampling parameters once without those.
     async fn send_built(
         &self,
         mut built: Built,
@@ -714,6 +741,15 @@ impl Provider {
                 .contains(model)
         {
             strip_retention(&mut built.body);
+        }
+        let sampling = self.name == "openrouter" && has_sampling(&built.body);
+        if sampling
+            && NO_SAMPLING
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains(model)
+        {
+            strip_sampling(&mut built.body);
         }
         match self.send(&built, stream).await {
             // `CustomOpenAICompatProvider.stream`: retried once without the usage request.
@@ -737,6 +773,22 @@ impl Provider {
                     .insert(model.to_owned());
                 strip_retention(&mut built.body);
                 let resp = self.send(&built, stream).await?;
+                Ok((built, resp))
+            }
+            Err(f)
+                if sampling && has_sampling(&built.body) && no_endpoint_for_parameters(&f.err) =>
+            {
+                strip_sampling(&mut built.body);
+                // Still refused: another parameter is the cause, nothing is learned.
+                let resp = self.send(&built, stream).await?;
+                tracing::warn!(
+                    model,
+                    "no OpenRouter endpoint takes temperature or top_p; sent without them"
+                );
+                NO_SAMPLING
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(model.to_owned());
                 Ok((built, resp))
             }
             other => other

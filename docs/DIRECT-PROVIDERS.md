@@ -280,6 +280,9 @@ OpenRouter gets the opaque key as `user`, and Octipus pins each conversation
 request; explicit `provider.order` overrides it and fallback/expiry can still
 move a request. Tool and structured-output requests default to
 `provider.require_parameters: true`, preserving explicit routing overrides.
+That also rules out endpoints that do not take `temperature` or `top_p`. When it
+leaves none (a 404), the request is sent once more without the two, and the model
+gets none from then on until the restart.
 Streaming and non-streaming requests use the same parameters. Structured
 `reasoning_details` (including signatures/encrypted blocks) are echoed back only
 to the originating model; plain reasoning is retained when structured data is

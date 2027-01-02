@@ -429,3 +429,44 @@ async fn whole_numbers_go_back_to_the_provider_with_their_digits() {
         assert!(sent.contains(call), "{name}: {sent}");
     }
 }
+
+#[tokio::test]
+async fn openrouter_sampling_no_endpoint_takes_is_dropped_once_that_helps() {
+    const OK: &str = r#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#;
+    const NONE: &str = r#"{"error":{"message":"No endpoints found that can handle the requested parameters. To learn more","code":404}}"#;
+    let (url, task) = scripted_peer(vec![
+        // Refused without sampling too: an error, and nothing is remembered.
+        (404, NONE),
+        (404, NONE),
+        (404, NONE),
+        (200, OK),
+        (200, OK),
+        (200, OK),
+    ])
+    .await;
+    let provider = Provider::new("openrouter", Dialect::OpenAi, &url, None).unwrap();
+    let ask = async |model: &str| {
+        let mut req = request(model);
+        req.temperature = Some(0.2);
+        req.response_format = Some(json!({ "type": "json_object" }));
+        provider.complete(&req).await
+    };
+    assert_eq!(ask("qa/no-sampling").await.unwrap_err().status, Some(404));
+    assert_eq!(ask("qa/no-sampling").await.unwrap().content, "ok");
+    assert_eq!(ask("qa/no-sampling").await.unwrap().content, "ok");
+    assert_eq!(ask("qa/other").await.unwrap().content, "ok");
+    let bodies = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let sent: Vec<bool> = bodies
+        .iter()
+        .map(|b| b.get("temperature").is_some())
+        .collect();
+    assert_eq!(sent, [true, false, true, false, false, true]);
+    assert!(
+        bodies.iter().all(
+            |b| b["provider"]["require_parameters"] == true && b["response_format"].is_object()
+        )
+    );
+}

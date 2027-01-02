@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Smaller models
+
+- OpenRouter models without `temperature` support no longer fail with a 404 on tool and JSON requests, which stopped skill distillation and merging.
+
 ### Companion
 
 - Ask Companion to open a workspace page by its launcher name, including settings and installed apps. “Show me my configured models” opens Models directly without sending a chat turn or sharing page contents with the agent.
