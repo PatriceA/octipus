@@ -4,8 +4,8 @@
 
 use crate::fake_provider;
 use fake_provider::FakeProvider;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use octipus_agent::agent_manager::{AgentHandle, AgentManager, SpawnOptions};
@@ -203,6 +203,12 @@ async fn guidance_during_the_wait_is_read_and_the_child_still_collected() {
         .detach("c1", PendingInfo::default(), 6, run)
         .unwrap();
     let (steering, handle) = (s.agent.steering(), Arc::clone(&s.handle));
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let keep = Arc::clone(&said);
+    s.agent = s.agent.with_prose_sink(Arc::new(move |_, text| {
+        keep.lock().unwrap().push(text);
+        Box::pin(async {})
+    }));
     let owner = async {
         while handle.activity().blocked_since.is_none() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -216,7 +222,40 @@ async fn guidance_during_the_wait_is_read_and_the_child_still_collected() {
     };
     let (out, ()) = tokio::join!(s.agent.run("go"), owner);
     assert_eq!(out.unwrap().text, FINDINGS);
+    // The answer that the message overtook is handed on; the merged one covers
+    // the reply to the message.
+    assert_eq!(*said.lock().unwrap(), ["Wait."]);
     assert_eq!(s.children.count(), 0);
+}
+
+/// A message that arrives while the model answers: the model answers again, and
+/// what it had written is handed on instead of lost.
+#[tokio::test]
+async fn an_answer_overtaken_by_a_message_is_handed_on() {
+    let rules = json!([
+        { "match": { "lastUser": "^also Paris$" }, "reply": { "text": "Both." } },
+        { "match": { "lastUser": "^go$" }, "reply": { "text": "Berlin." } },
+    ]);
+    let s = setup(rules, 5).await;
+    let (steering, said) = (s.agent.steering(), Arc::new(Mutex::new(Vec::new())));
+    let keep = Arc::clone(&said);
+    // Awaited between a reply and the look for new messages.
+    let late =
+        move |call: octipus_agent::ModelCall| -> futures_util::future::BoxFuture<'static, ()> {
+            if call.iteration == 1 {
+                assert!(steering.steer(Message::user("also Paris")).is_some());
+            }
+            Box::pin(async {})
+        };
+    let mut agent = s
+        .agent
+        .with_usage_sink(Arc::new(late))
+        .with_prose_sink(Arc::new(move |_, text| {
+            keep.lock().unwrap().push(text);
+            Box::pin(async {})
+        }));
+    assert_eq!(agent.run("go").await.unwrap().text, "Both.");
+    assert_eq!(*said.lock().unwrap(), ["Berlin."]);
 }
 
 #[tokio::test(start_paused = true)]

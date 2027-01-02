@@ -936,6 +936,7 @@ impl Dispatcher {
                     CASE WHEN role = 'user' THEN metadata->>'attachments' END FROM messages
              WHERE session_id = $1::uuid AND role IN ('user', 'assistant')
                AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
+               AND coalesce(metadata->>'kind', '') <> 'progress'
              ORDER BY created_at DESC, id DESC LIMIT 50",
         )
         .bind(session)

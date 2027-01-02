@@ -703,7 +703,7 @@ async fn command_history_limits_visible_messages_and_keeps_chronological_order()
     let (_pg, pool) = world().await;
     sqlx::query("INSERT INTO messages (session_id, role, content, created_at) SELECT $1::uuid, 'user', 'visible-' || n, TIMESTAMPTZ '2026-01-01 00:00:00Z' + n * interval '1 second' FROM generate_series(1, 51) n")
         .bind(SESSION).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES ($1::uuid, 'assistant', 'hidden', '{\"visibility\":\"internal\"}', TIMESTAMPTZ '2026-01-02 00:00:00Z')")
+    sqlx::query("INSERT INTO messages (session_id, role, content, metadata, created_at) VALUES ($1::uuid, 'assistant', 'hidden', '{\"visibility\":\"internal\"}', TIMESTAMPTZ '2026-01-02 00:00:00Z'), ($1::uuid, 'assistant', 'working', '{\"kind\":\"progress\"}', TIMESTAMPTZ '2026-01-02 00:00:00Z')")
         .bind(SESSION).execute(&pool).await.unwrap();
     let f = front(&pool, &[]).await;
     let mut got = vec![];

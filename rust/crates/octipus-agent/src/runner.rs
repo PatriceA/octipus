@@ -239,6 +239,11 @@ pub type ToolSink = Arc<
         + Sync,
 >;
 
+/// Awaited with the agent's id and what the model wrote in a reply that did
+/// not become the answer: beside tool calls, or overtaken by a new message.
+pub type ProseSink =
+    Arc<dyn Fn(String, String) -> futures_util::future::BoxFuture<'static, ()> + Send + Sync>;
+
 /// Summary calls go to the run's log like the loop's own.
 struct Logged<'a, M> {
     model: &'a M,
@@ -275,6 +280,7 @@ pub struct Agent<M> {
     handle: Option<Arc<AgentHandle>>,
     usage_sink: Option<UsageSink>,
     tool_sink: Option<ToolSink>,
+    prose_sink: Option<ProseSink>,
     /// A composed turn tier (`ComposedRoot`): it opens the user message and
     /// the system prompt stays static, as Node's worker splits them.
     prompt_context: Option<String>,
@@ -380,6 +386,7 @@ impl<M: ChatModel> Agent<M> {
             handle: None,
             usage_sink: None,
             tool_sink: None,
+            prose_sink: None,
             prompt_context: None,
             turn_media: Vec::new(),
             system_split: None,
@@ -443,6 +450,13 @@ impl<M: ChatModel> Agent<M> {
     #[must_use]
     pub fn with_tool_sink(mut self, sink: ToolSink) -> Self {
         self.tool_sink = Some(sink);
+        self
+    }
+
+    /// Hand what the model writes before its answer to `sink`.
+    #[must_use]
+    pub fn with_prose_sink(mut self, sink: ProseSink) -> Self {
+        self.prose_sink = Some(sink);
         self
     }
 
@@ -1068,6 +1082,15 @@ impl<M: ChatModel> Agent<M> {
         collected
     }
 
+    /// Give `text`, which is not going to be the answer, to the prose sink.
+    async fn hand_on(&self, text: &str) {
+        if !text.trim().is_empty()
+            && let (Some(sink), Some(handle)) = (&self.prose_sink, &self.handle)
+        {
+            sink(handle.id(), text.to_owned()).await;
+        }
+    }
+
     /// Node's forgotten-collect step: the agent answered while children it
     /// had started were pending. Their results go to the model, which answers
     /// once more. False when there are children left to wait for: guidance
@@ -1090,6 +1113,10 @@ impl<M: ChatModel> Agent<M> {
         )));
         match self.answer(progress, &done.guard_flags).await {
             Ok(merged) if !merged.empty && !merged.text.trim().is_empty() => {
+                // An answer to a new message need not cover the one before.
+                if interrupted {
+                    self.hand_on(&done.text).await;
+                }
                 *done = merged;
                 progress.unmerged = false;
             }
@@ -1193,6 +1220,7 @@ impl<M: ChatModel> Agent<M> {
                 merged = false;
                 progress.reported.clear();
                 progress.unmerged = false;
+                self.hand_on(&done.text).await;
                 done = self.answer(&mut progress, &guard.flags).await?;
             }
         }
@@ -1280,11 +1308,15 @@ impl<M: ChatModel> Agent<M> {
                 handle.set_billable_tokens(self.billable);
             }
 
+            let calls = !completion.tool_calls.is_empty() && !self.tools_disabled;
+            if calls || self.steering.pending() {
+                self.hand_on(&completion.content).await;
+            }
             // Replan before acting on a reply chosen without the new guidance.
             if self.steering.pending() {
                 continue;
             }
-            if !completion.tool_calls.is_empty() && !self.tools_disabled {
+            if calls {
                 let (calls, errors) = self.run_tools(completion).await?;
                 if let Some(handle) = &self.handle {
                     let shown = crate::shown_media::take(&handle.id());

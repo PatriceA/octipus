@@ -1867,6 +1867,27 @@ async fn guidance_stays_open_when_the_conversation_becomes_protected() {
     assert!(result.contains(why), "{result}");
 }
 
+/// A message that arrives as the CLI finishes gets a follow-up turn, whose
+/// answer takes the place of the first: the root's chat keeps the first too.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_overtaken_by_a_message_is_kept() {
+    let _serial = SERIAL.lock().await;
+    let (_guard, root, paths) = temp_root();
+    let scenario = json!({
+        "name": "overtaken-answer", "model": "cli/grok", "root": true, "settings": {},
+        "systemMessages": [], "tools": [], "userMessage": "Do the task.",
+        "triggers": [{ "when": "late-marker", "steer": "Use the v2 API.", "touch": "go" }],
+        "spawns": [[GROK_INIT, bash_use("late-marker"), "@wait go", ok_result("First answer."), "@exit 0"],
+                   [GROK_INIT, ok_result("Second answer."), "@exit 0"]],
+    });
+    prepare(&root, &scenario);
+    let trace = rust_trace(&root, &scenario, &paths).await;
+    assert_eq!(trace["outcome"]["result"], "Second answer.");
+    let kept = trace["log"]["commentary"].as_array().unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0]["text"], "First answer.");
+}
+
 /// The conversation becomes protected while the CLI's children are collected
 /// and a message waits: the children still running are cancelled, not left
 /// behind, and the message stays open.

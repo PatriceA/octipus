@@ -487,7 +487,7 @@ fn tool_results(request: &Value) -> HashMap<String, String> {
 async fn a_root_turn_runs_native_tool_groups() {
     let (pg, _url, pool) = common::start_pg().await;
     let root = tempfile::tempdir().unwrap();
-    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+    let fake = Fake::start(vec![json!({"content": "I look in both places.", "tool_calls": [
         call("k1", "knowledge__search_knowledge", &json!({"query": "where is the plan", "mode": "semantic"})),
         call("t1", "tasks__list_tasks", &json!({})),
         call("s1", "shell__run", &json!({"command": "echo native-shell"})),
@@ -501,6 +501,15 @@ async fn a_root_turn_runs_native_tool_groups() {
     let chats = fake.chats.lock().unwrap().clone();
     assert!(chats.len() >= 2, "no second model call: {body}");
     let results = tool_results(&chats[1]);
+    // What the model wrote beside its calls stays in the chat's activity.
+    let said: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM messages WHERE session_id = $1::uuid AND metadata->>'kind' = 'progress'",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(said, ["I look in both places."]);
     assert_eq!(results.len(), 3, "{results:?}");
     for (id, text) in &results {
         assert!(!text.contains(STUB), "{id} answered the stub: {text}");

@@ -68,7 +68,7 @@ pub use guards::{
 };
 pub use model::ChatModel;
 pub use runner::{
-    Agent, AgentError, LoopConfig, ModelCall, RunEnd, RunOutcome, Tool, ToolExecutor, ToolSink,
-    UsageSink,
+    Agent, AgentError, LoopConfig, ModelCall, ProseSink, RunEnd, RunOutcome, Tool, ToolExecutor,
+    ToolSink, UsageSink,
 };
 pub use steering::{SendFirst, SentFiles, SteerFiles, SteerLabel, Steering, UnreadSteer};

@@ -200,6 +200,10 @@ labels reflect blast radius, not contract guarantees.
   see its sub-agents' reports and has to sum up the findings, decisions and open questions
   of each. Full reports are no longer appended below a summary of a few sentences or
   more.
+- **No answer is lost on the way.** When a message arrives just as the agent finishes, the
+  answer it overtakes stays in the chat's activity and the new one repeats what still
+  holds. Text that API models write beside their tool calls is saved there too. A request
+  cut off by a restart of Octipus is no longer left without an answer: the chat says so.
 - **Progress text stays out of answers.** Guests of a shared chat link no longer see what
   the agent wrote while it worked, and a Companion check-in no longer leaves such text in
   the chat.

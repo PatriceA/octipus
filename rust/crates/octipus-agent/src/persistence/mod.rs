@@ -46,6 +46,8 @@ use crate::swarm::{
 pub const ZOMBIE_STOP_ERROR: &str = "Stopped manually (not in memory)";
 /// The boot sweep's error on rows left `running` by a previous process.
 pub const STALE_AGENT_ERROR: &str = "Stale: backend restarted while agent was running";
+/// What the chat says of a turn the previous process left unfinished.
+pub const INTERRUPTED_RESPONSE: &str = "Octipus was restarted while I was working on this, so I did not finish it. Tell me to continue if you still need it.";
 /// The error a DB cascade stamps on a cancelled descendant node.
 pub const CASCADE_ERROR: &str = "cascade_cancelled_from_ancestor";
 
@@ -475,16 +477,41 @@ pub async fn finish_root_node(
 }
 
 /// `agentRepository.cleanupStale`: rows left `running` by a previous
-/// process are `failed`. Returns how many.
+/// process are `failed`. Returns how many. The chat of a turn among them that
+/// has no answer says so; the turn itself can no longer.
 ///
 /// # Errors
 /// The update failed.
 pub async fn cleanup_stale_agents(pool: &PgPool) -> Result<u64, sqlx::Error> {
-    Ok(sqlx::query("UPDATE agents SET status = 'failed', error = $1, completed_at = now() WHERE status = 'running'")
-        .bind(STALE_AGENT_ERROR)
-        .execute(pool)
-        .await?
-        .rows_affected())
+    // The turn's own user row names its agent and conversation (a branch of
+    // the chat holds a copy); a private turn's is internal.
+    // ponytail: with several processes this also fails, and answers for, the
+    // turns of the others; give agent rows an owner process if that is used.
+    let stale: i64 = sqlx::query_scalar(
+        "WITH stale AS (
+             UPDATE agents SET status = 'failed', error = $1, completed_at = now()
+              WHERE status = 'running' RETURNING id, session_id
+         ), told AS (
+             INSERT INTO messages (session_id, role, content, agent_id, metadata)
+             SELECT u.session_id, 'assistant', $2, s.id, jsonb_strip_nulls(jsonb_build_object(
+                        'interrupted', true, 'sessionGeneration', u.metadata->'sessionGeneration'))
+               FROM stale s
+               JOIN LATERAL (
+                   SELECT session_id, metadata FROM messages
+                    WHERE agent_id = s.id AND session_id = s.session_id AND role = 'user'
+                      AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
+                    ORDER BY created_at LIMIT 1) u ON true
+              WHERE NOT EXISTS (
+                   SELECT 1 FROM messages WHERE agent_id = s.id AND session_id = s.session_id AND role = 'assistant'
+                      AND coalesce(metadata->>'kind', '') <> 'progress')
+         )
+         SELECT count(*) FROM stale",
+    )
+    .bind(STALE_AGENT_ERROR)
+    .bind(INTERRUPTED_RESPONSE)
+    .fetch_one(pool)
+    .await?;
+    Ok(stale.unsigned_abs())
 }
 
 /// `agentEventRepository.deleteOlderThan`.

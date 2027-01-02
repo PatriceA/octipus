@@ -59,6 +59,14 @@ test('a short reply is drawn on every delta', () => {
   presenter.dispose();
 });
 
+test('streamed text that is stored as progress is shown once', () => {
+  const { presenter, messages } = mount();
+  presenter.handleEvent({ kind: 'delta', delta: 'I look in both places.', iteration: 1 });
+  presenter.handleEvent({ kind: 'message', role: 'assistant', content: 'I look in both places.', messageId: 'p1', progress: true });
+  expect(messages.documentLines(80).join('\n').split('I look in both places.').length - 1).toBe(1);
+  presenter.dispose();
+});
+
 test('the ids kept to drop repeated progress messages are capped, and a recent repeat is still dropped', () => {
   const { presenter, messages } = mount();
   for (let n = 0; n < SEEN_MESSAGE_IDS_KEPT * 5; n++) {

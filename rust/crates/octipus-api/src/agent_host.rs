@@ -2246,6 +2246,7 @@ impl AgentHost {
         let weak_root = Arc::downgrade(state);
         let plugin_front = Arc::downgrade(state);
         let pool = db.clone();
+        let (prose_state, prose_db) = (Arc::downgrade(state), db.clone());
         let factory = ComposingFactory::new_async(move |plan| {
             let (state, db) = (weak.upgrade(), pool.clone());
             let user = plan.user_id.to_owned();
@@ -2295,6 +2296,31 @@ impl AgentHost {
                     companion,
                 ))
                 .await
+            })
+        })
+        .with_prose(move |plan| {
+            let (state, db) = (prose_state.clone(), prose_db.clone());
+            let (session, user) = (plan.session.id.clone(), plan.user_id.to_owned());
+            let generation = plan.session.generation();
+            Arc::new(move |agent_id, text| {
+                let (state, db) = (state.clone(), db.clone());
+                let (session, user) = (session.clone(), user.clone());
+                let generation = generation.clone();
+                Box::pin(async move {
+                    let Some(state) = state.upgrade() else { return };
+                    let from = crate::root_tools::ProgressFrom {
+                        session_id: &session,
+                        user_id: &user,
+                        agent_id: &agent_id,
+                        generation: Some(&generation),
+                    };
+                    let kind = ("commentary".into(), Value::Null);
+                    if let Err(err) =
+                        crate::root_tools::post_progress(&state, &db, from, &text, kind).await
+                    {
+                        tracing::warn!(%err, agent_id, "Text beside tool calls not stored");
+                    }
+                })
             })
         })
         .with_additional_tools(move |plan| {

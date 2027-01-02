@@ -1633,7 +1633,11 @@ type SelectModel<M> = dyn Fn(&super::TurnPlan<'_>) -> futures_util::future::BoxF
 pub struct ComposingFactory<M> {
     select: Box<SelectModel<M>>,
     additional_tools: Option<Box<AdditionalTools>>,
+    prose: Option<Box<ProseOf>>,
 }
+
+/// The turn's [`crate::ProseSink`].
+type ProseOf = dyn Fn(&super::TurnPlan<'_>) -> crate::ProseSink + Send + Sync;
 
 pub const EMAIL_TOOLS: &[&str] = &[
     "websearch__search",
@@ -1741,7 +1745,18 @@ impl<M: Send + 'static> ComposingFactory<M> {
         Self {
             select: Box::new(select),
             additional_tools: None,
+            prose: None,
         }
+    }
+
+    /// Keep what the model writes before its answer.
+    #[must_use]
+    pub fn with_prose(
+        mut self,
+        sink: impl Fn(&super::TurnPlan<'_>) -> crate::ProseSink + Send + Sync + 'static,
+    ) -> Self {
+        self.prose = Some(Box::new(sink));
+        self
     }
 
     /// Add tool descriptions resolved against the live turn.
@@ -1861,6 +1876,9 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
                 .with_prompt_context(composed.turn_context.clone())
                 .with_turn_media(attached.media)
                 .with_final_tools(final_tools(&composed.tools));
+        if let Some(prose) = &self.prose {
+            agent = agent.with_prose_sink(prose(plan));
+        }
         if let Some(reader) = steer_files {
             agent.steering().take_files(reader);
         }

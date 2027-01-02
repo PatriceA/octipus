@@ -128,6 +128,8 @@ export class ChatSessionPresenter {
           // A Set iterates in insertion order: the first is the oldest. A long session no longer grows it without bound.
           if (this.seenMessageIds.size > SEEN_MESSAGE_IDS_KEPT) this.seenMessageIds.delete(this.seenMessageIds.values().next().value as string);
         }
+        // The text just streamed, now stored: it gets its folded item at the next step.
+        if (event.progress && event.content.trim() === this.streamText.trim()) return true;
         if (event.role === 'assistant' && !event.progress && !turn.stale) { this.clearStream(); this.toolGroup = null; }
         this.pushMessage(event.role, event.content);
         return true;

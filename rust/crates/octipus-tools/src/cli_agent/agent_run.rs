@@ -1155,6 +1155,17 @@ impl CliAgentRun {
     /// `settleDetachedChildren`: a CLI that finished without
     /// `collect_children` still gets its children's results: one merge
     /// turn with ample budget left, otherwise the results are appended.
+    /// An answer whose place the next one takes: the root's chat keeps it in
+    /// its activity.
+    async fn keep_overtaken(&self, answer: &str) {
+        if self.root {
+            let mut generation = String::new();
+            self.worker
+                .update_turn(|t| generation.clone_from(&t.generation));
+            self.host.commentary(answer.to_owned(), generation).await;
+        }
+    }
+
     fn settle_detached(
         &self,
         result: String,
@@ -1181,6 +1192,7 @@ impl CliAgentRun {
                 self.push("assistant", result.clone());
                 match self.control_context().await {
                     Ok(context) => {
+                        self.keep_overtaken(&result).await;
                         self.push("user", format!("Collection interrupted by new guidance. Children remain running; decide whether to steer_child or handle the change after collecting.\n{}\n{context}", format_collected_results(&collected)));
                         let result = self.execute().await?;
                         return if self.host.detached_count() > 0 {
@@ -1519,7 +1531,8 @@ Use list_tools and describe_tool to discover authorized Octipus tools, then call
                 Err(_) if self.host.withheld().await.is_some() => break,
                 Err(e) => return Err(CliError::plain(e)),
             };
-            self.push("user", format!("New guidance: {context}\nReconcile this guidance with completed effects. Apply only outstanding instructions or report their blocker; do not repeat completed actions."));
+            self.keep_overtaken(&result).await;
+            self.push("user", format!("New guidance: {context}\nReconcile this guidance with completed effects. Apply only outstanding instructions or report their blocker; do not repeat completed actions. Your new answer replaces the one above, which has not been delivered: repeat in it what still holds."));
             result = self.execute().await?;
             if !self.aborted() {
                 // A finished subprocess is not evidence the CLI handled its guidance.

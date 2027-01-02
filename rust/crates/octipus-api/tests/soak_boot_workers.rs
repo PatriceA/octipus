@@ -382,13 +382,24 @@ async fn boot_one_shots_write_nodes_rows() {
     .await;
     let st = state(&pool);
     let session = "99999999-9999-4999-8999-999999999999";
+    let branch = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     let gone = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     exec(
         &pool,
         &format!(
             "INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{session}', '{USER}', 'webchat', 'c');
+             INSERT INTO sessions (id, user_id, channel_type, channel_id) VALUES ('{branch}', '{USER}', 'webchat', 'b');
+             INSERT INTO messages (session_id, role, content, agent_id, created_at)
+               VALUES ('{branch}', 'user', 'ask', 'live', now() - interval '1 hour');
              INSERT INTO agents (id, session_id, user_id, status) VALUES
-               ('live', '{session}', '{USER}', 'running'), ('over', '{session}', '{USER}', 'completed');
+               ('live', '{session}', '{USER}', 'running'), ('over', '{session}', '{USER}', 'completed'),
+               ('quiet', '{session}', '{USER}', 'running'), ('told', '{session}', '{USER}', 'running');
+             INSERT INTO messages (session_id, role, content, agent_id, metadata) VALUES
+               ('{session}', 'user', 'ask', 'live', '{{\"sessionGeneration\":\"g\"}}'),
+               ('{session}', 'assistant', 'so far', 'live', '{{\"kind\":\"progress\"}}'),
+               ('{session}', 'user', 'private', 'quiet', '{{\"visibility\":\"internal\"}}'),
+               ('{session}', 'user', 'ask', 'told', '{{}}'),
+               ('{session}', 'assistant', 'answer', 'told', '{{}}');
              INSERT INTO agent_events (agent_id, session_id, type, created_at) VALUES
                ('live', '{session}', 'thought', now() - interval '25 hours'),
                ('live', '{session}', 'thought', now() - interval '1 hour');
@@ -410,8 +421,13 @@ async fn boot_one_shots_write_nodes_rows() {
     let agents = one(&pool, "SELECT string_agg(id || '|' || status::text || '|' || coalesce(error, ''), ',' ORDER BY id) FROM agents").await;
     assert_eq!(
         agents,
-        "live|failed|Stale: backend restarted while agent was running,over|completed|"
+        "live|failed|Stale: backend restarted while agent was running,over|completed|,\
+         quiet|failed|Stale: backend restarted while agent was running,\
+         told|failed|Stale: backend restarted while agent was running"
     );
+    // Only the visible turn without an answer gets one, in its conversation.
+    let told = one(&pool, "SELECT string_agg(session_id || '|' || agent_id || '|' || (metadata->>'sessionGeneration') || '|' || left(content, 21), ',') FROM messages WHERE metadata->>'interrupted' = 'true'").await;
+    assert_eq!(told, format!("{session}|live|g|Octipus was restarted"));
     let events = one(&pool, "SELECT count(*)::text FROM agent_events").await;
     assert_eq!(events, "1", "events older than a day go");
     let request = one(&pool, "SELECT status FROM permission_requests").await;
