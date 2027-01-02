@@ -243,7 +243,7 @@ export default function ModelsPage() {
         {models.some(model => model.isDefault && !model.isEnabled) && <p className="mt-2 text-sm text-warning">The fallback is disabled. Enable it in its model card or choose an enabled fallback.</p>}
       </details>
 
-      <RecommendedModelsPanel onInstalled={fetchModels} />
+      <RecommendedModelsPanel onInstalled={fetchModels} onAdd={handleAddModel} />
 
       <details className="rounded-lg border border-outline-variant/20 p-4">
         <summary className="cursor-pointer text-sm font-medium">CLI tools · configuration and status</summary>

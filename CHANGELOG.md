@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Secrets
+
+- Find provider keys and chat tokens by name. Saved connections now use compact rows with a single masked editor for adding or replacing a credential.
+
 ### Internet and browser
 
 - Read text from the first 50 pages of public PDF links up to 4 MiB. Direct installations need Poppler for PDFs. The Docker image already includes it.
@@ -14,6 +18,10 @@ labels reflect blast radius, not contract guarantees.
 - Search and read public pages directly from the Rust server without Docker or Chrome. Set `SEARXNG_URL` explicitly to keep using a search service at localhost port 8888. See [provider selection and privacy](docs/INTERNET.md).
 - Find Chrome or Chromium on the host for interactive pages. The Docker image includes Chromium. Settings → Connections → Internet & browser explains the options and lets administrators test the installation.
 - Agents with browser access can inspect interactive elements, reuse element references and list their pages. Web search and page reading support freshness filters and reading several sources together, respectively.
+
+### Local models
+
+- Choose Ollama, llama.cpp or vLLM on Models. Hardware scans now show separate GPUs, check available memory where reported and avoid recommending oversized models. Connect an existing local engine with a chat test. See [local setup](docs/CUSTOM-PROVIDERS.md#choose-a-local-model).
 
 ### Appearance
 

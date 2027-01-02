@@ -1,188 +1,143 @@
 'use client';
 
-import { AlertCircle, CheckCircle, Loader2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { CheckCircle, Plus, Search } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { PROVIDER_KEY_GROUPS, type VaultKeyGroup } from '@/lib/vault-config';
 
 interface ProviderCardsProps {
   statuses: Record<string, boolean>;
   onStatusChange: () => void;
-  /** Key groups to render. Defaults to the LLM provider groups. */
   groups?: VaultKeyGroup[];
 }
 
+const action = 'px-3 py-2 text-sm font-medium text-primary rounded-lg hover:bg-surface-container-high disabled:opacity-50';
+
 export function ProviderCards({ statuses, onStatusChange, groups = PROVIDER_KEY_GROUPS }: ProviderCardsProps) {
-  const [showUnused, setShowUnused] = useState(false);
-  const unusedCount = groups.flatMap(group => group.keys).filter(key => !statuses[key.vaultName]).length;
-  return (
-    <div className="space-y-6">
-      {unusedCount > 0 && <button className="text-sm text-primary underline" aria-expanded={showUnused}
-        onClick={() => setShowUnused(!showUnused)}>{showUnused ? 'Hide unused connections' : `Add connection (${unusedCount} available)`}</button>}
-      {groups.filter(group => showUnused || group.keys.some(key => statuses[key.vaultName])).map((group) => (
-        <div key={group.title}>
-          <h2 className="text-base font-extrabold tracking-tighter text-on-surface mb-1">
-            {group.title}
-          </h2>
-          <p className="text-sm text-on-surface-variant mb-4">{group.description}</p>
-          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
-            {group.keys.filter(key => showUnused || statuses[key.vaultName]).map((key) => (
-              <ProviderCard
-                key={key.vaultName}
-                label={key.label}
-                vaultName={key.vaultName}
-                settingsKey={key.settingsKey}
-                testProvider={key.testProvider}
-                placeholder={key.placeholder}
-                isSaved={!!statuses[key.vaultName]}
-                onStatusChange={onStatusChange}
-              />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+  const providers = groups === PROVIDER_KEY_GROUPS;
+  const entries = groups.flatMap(group => group.keys.map(key => ({
+    ...key, title: providers ? key.label : `${group.title} · ${key.label}`, description: group.description,
+  })));
+  const saved = entries.filter(key => statuses[key.vaultName]);
+  const [picker, setPicker] = useState(false);
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState('');
+  const [busy, setBusy] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const selected = entries.find(key => key.vaultName === editing);
+  const matches = entries.filter(key => !statuses[key.vaultName] && key.title.toLowerCase().includes(query.trim().toLowerCase()));
 
-function ProviderCard({
-  label,
-  vaultName,
-  settingsKey,
-  testProvider,
-  placeholder,
-  isSaved,
-  onStatusChange,
-}: {
-  label: string;
-  vaultName: string;
-  settingsKey?: string;
-  testProvider?: string;
-  placeholder?: string;
-  isSaved: boolean;
-  onStatusChange: () => void;
-}) {
-  const [value, setValue] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  function reset() {
+    setPicker(false);
+    setQuery('');
+    setEditing('');
+    setMessage('');
+    setError('');
+  }
 
-  useEffect(() => {
-    if (feedback) {
-      const t = setTimeout(() => setFeedback(null), 5000);
-      return () => clearTimeout(t);
-    }
-  }, [feedback]);
+  function cancel() {
+    if (busy) return;
+    reset();
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
 
-  const handleSave = async () => {
-    if (!value) return;
-    setSaving(true);
+  async function save(form: HTMLFormElement) {
+    const value = new FormData(form).get('credential');
+    if (!selected || busy || typeof value !== 'string' || !value.trim()) return;
+    setBusy(editing);
+    setError('');
     try {
-      if (settingsKey) {
-        // Config-cached secret: go through the settings endpoint so it's stored
-        // system-scoped AND hot-reloaded (a raw vault write would stay stale).
-        await api.put(`/settings/${settingsKey}`, { value });
+      if (selected.settingsKey) {
+        await api.put(`/settings/${selected.settingsKey}`, { value });
       } else {
         await api.post('/vault', {
-          name: vaultName,
-          value,
-          credentialType: 'api_key',
-          description: `${label} API Key`,
-          tags: ['provider'],
-          systemLevel: true,
+          name: selected.vaultName, value, credentialType: 'api_key',
+          description: `${selected.label} API Key`, tags: ['provider'], systemLevel: true,
         });
       }
-      setValue('');
+      form.reset();
+      reset();
+      setMessage(`${selected.title} saved.${providers ? '' : ' Restart the server to apply the change.'}`);
       onStatusChange();
-      setFeedback({ type: 'success', message: 'Saved' });
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Failed: ${(err as Error).message}` });
+      requestAnimationFrame(() => trigger.current?.focus());
+    } catch {
+      setError('Could not save this credential. Check your administrator access and try again.');
+    } finally {
+      setBusy('');
     }
-    setSaving(false);
-  };
+  }
 
-  const handleTest = async () => {
-    if (!testProvider) return;
-    setTesting(true);
+  async function testConnection(key: typeof entries[number]) {
+    reset();
+    setBusy(key.vaultName);
     try {
-      const known = await api.get<{ models: string[] }>(`/models/providers/${testProvider}/known`);
+      const known = await api.get<{ models: string[] }>(`/models/providers/${key.testProvider}/known`);
       const modelId = known.models?.[0];
-      if (modelId) {
-        const result = await api.post<{ success: boolean; message?: string; error?: string }>('/models/test', {
-          provider: testProvider,
-          modelId,
-        });
-        setFeedback(result.success
-          ? { type: 'success', message: result.message || 'Connected' }
-          : { type: 'error', message: result.error || 'Failed' }
-        );
+      if (!modelId) {
+        setError(`No model available to test ${key.title}. Check the key and available models.`);
+        return;
       }
-    } catch (err) {
-      setFeedback({ type: 'error', message: `Test failed: ${(err as Error).message}` });
+      const result = await api.post<{ success: boolean }>('/models/test', { provider: key.testProvider, modelId });
+      if (result.success) setMessage(`${key.title} connected.`);
+      else setError(`${key.title} test failed. Check the key and access to ${modelId}.`);
+    } catch {
+      setError(`Could not test ${key.title}. Check your access and connection.`);
+    } finally {
+      setBusy('');
     }
-    setTesting(false);
-  };
+  }
 
   return (
-    <div className="p-4 bg-surface-container rounded-xs">
-      <div className="flex flex-wrap gap-2 items-center justify-between mb-3">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-            <span className="text-sm font-bold text-primary">
-              {label[0]}
-            </span>
-          </div>
-          <span className="font-medium text-sm text-on-surface">{label}</span>
+    <div className="rounded-xl border border-outline-variant/50 text-sm overflow-hidden"
+      onKeyDown={event => { if (event.key === 'Escape' && (picker || selected)) cancel(); }}>
+      <div className="flex items-center justify-between flex-wrap gap-1 px-3 py-1 bg-surface-container-low">
+        <span className="text-on-surface-variant">{saved.length} saved · Shared across this server</span>
+        {saved.length < entries.length && <button className={action} disabled={!!busy || !!selected}
+          aria-expanded={picker} onClick={event => {
+            trigger.current = event.currentTarget;
+            reset();
+            setPicker(!picker);
+          }}>
+          {picker ? 'Close picker' : <><Plus className="size-4 inline" /> Add connection</>}
+        </button>}
+      </div>
+      {picker && <div className="p-3 space-y-2 border-b border-outline-variant/40">
+        <label className="flex items-center gap-2 bg-surface-container rounded-lg px-3">
+          <Search className="size-4" />
+          <input autoFocus type="search" aria-label="Find connection" placeholder={providers ? 'Find a provider…' : 'Find a channel or token…'}
+            value={query} onChange={event => setQuery(event.target.value)} className="py-2 min-w-0 flex-1" />
+        </label>
+        <div className="max-h-48 overflow-y-auto grid grid-cols-1 sm:grid-cols-2">
+          {matches.map(key => <button key={key.vaultName} className={`${action} text-left`}
+            onClick={() => { reset(); setEditing(key.vaultName); }}>{key.title}</button>)}
+          {!matches.length && <p role="status">No matching connections.</p>}
         </div>
-        <span
-          className={`w-2.5 h-2.5 rounded-full transition-colors ${
-            isSaved ? 'bg-tertiary' : 'bg-[#484847]'
-          }`}
-          title={isSaved ? 'Configured' : 'Not configured'}
-        />
-      </div>
-
-      <div className="flex gap-2">
-        <input
-          type="password"
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          placeholder={isSaved ? 'Saved (enter new to replace)' : placeholder || 'Enter API key...'}
-          className="min-w-0 flex-1 bg-surface-container-high border border-outline-variant rounded-md py-3 px-4 text-on-surface text-sm placeholder-on-surface-variant focus:ring-1 focus:ring-primary"
-          onKeyDown={(e) => e.key === 'Enter' && handleSave()}
-        />
-        <button
-          onClick={handleSave}
-          disabled={!value || saving}
-          className="px-3 py-2 text-xs font-medium bg-primary text-on-primary rounded-lg hover:bg-primary-dim disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-        >
-          {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Save'}
-        </button>
-      </div>
-
-      <div className="flex flex-wrap gap-2 items-center justify-between mt-2 min-h-[24px]">
-        {feedback ? (
-          <div className={`flex items-center gap-1 text-xs ${
-            feedback.type === 'success' ? 'text-tertiary' : 'text-error'
-          }`}>
-            {feedback.type === 'success'
-              ? <CheckCircle className="w-3 h-3" />
-              : <AlertCircle className="w-3 h-3" />
-            }
-            <span className="truncate max-w-[200px]">{feedback.message}</span>
-          </div>
-        ) : <div />}
-
-        {isSaved && testProvider && (
-          <button
-            onClick={handleTest}
-            disabled={testing}
-            className="text-xs font-medium text-on-surface-variant hover:text-primary disabled:opacity-50 cursor-pointer"
-          >
-            {testing ? <Loader2 className="w-3 h-3 animate-spin inline" /> : 'Test connection'}
+      </div>}
+      {selected && <form key={editing} className="p-3 space-y-2 bg-surface-container-low"
+        onSubmit={event => { event.preventDefault(); void save(event.currentTarget); }}>
+        <label className="font-semibold" htmlFor={editing}>{statuses[editing] ? 'Replace' : 'Add'} {selected.title} credential</label>
+        <p id={editing + '-help'} className="text-on-surface-variant">{selected.description}</p>
+        <div className="flex flex-wrap gap-2">
+          <input autoFocus required pattern=".*\S.*" type="password" autoComplete="new-password" spellCheck={false}
+            name="credential" id={editing} aria-describedby={editing + '-help'} readOnly={!!busy}
+            placeholder={selected.placeholder || 'Paste credential'} className="bg-surface-container-high rounded-lg px-3 py-2 min-w-0 w-full sm:flex-1" />
+          <button type="submit" disabled={!!busy} className="px-4 py-2 bg-primary text-on-primary rounded-lg">
+            {busy ? 'Saving…' : statuses[editing] ? 'Save replacement' : 'Save'}
           </button>
-        )}
-      </div>
+          <button type="button" disabled={!!busy} onClick={cancel} className={action}>Cancel</button>
+        </div>
+      </form>}
+      {error && <p role="alert" className="p-3 text-error">{error}</p>}
+      {message && <p role="status" className="p-3 text-on-surface">{message}</p>}
+      {saved.map(key => <div key={key.vaultName} className="flex flex-wrap items-center gap-1 px-3 py-1 border-t border-outline-variant/30">
+        <span className="flex items-center gap-2 mr-auto"><CheckCircle aria-label="Saved" className="size-4 text-primary shrink-0" />{key.title}</span>
+        {key.testProvider && <button className={action} disabled={!!busy || !!selected} aria-label={`Test connection to ${key.title}`}
+          onClick={() => testConnection(key)}>{busy === key.vaultName && !selected ? 'Testing…' : 'Test connection'}</button>}
+        <button className={action} disabled={!!busy || !!selected} aria-label={`Replace ${key.title}`}
+          onClick={event => { trigger.current = event.currentTarget; reset(); setEditing(key.vaultName); }}>Replace</button>
+      </div>)}
     </div>
   );
 }

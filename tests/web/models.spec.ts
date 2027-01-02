@@ -339,3 +339,83 @@ test('a disabled fallback stays visible and can be enabled from its card', async
   await expect(page.getByText('The fallback is disabled.', { exact: false })).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('fallback-reenabled.png') });
 });
+
+test('local engines show their own recommendations and register the tested model', async ({ authenticatedPage: page }) => {
+  const hardware = { platform: 'linux', cpu: { arch: 'x64', cores: 4 }, ramMB: 16384, availableRamMB: 8192, gpus: [] };
+  await page.route('**/api/models/recommend?*', route => {
+    const engine = new URL(route.request().url()).searchParams.get('engine');
+    return json(route, 200, { hardware, scored: [
+      { recommended: true, fitTier: 'fits', entry: { id: engine + '-sample', topics: ['chat'], vramMB: 2048, quant: 'Q4_K_M' } },
+      { recommended: false, fitTier: 'too-big', entry: { id: 'large', topics: ['coding'], vramMB: 99999, quant: 'BF16' } },
+    ] });
+  });
+  await page.route('**/api/models/discover', route => {
+    expect(route.request().postDataJSON()).toEqual({ endpoint: 'http://127.0.0.1:8000/v1' });
+    return json(route, 200, { healthy: true, models: ['served-model'] });
+  });
+  const calls: string[] = [];
+  await page.route('**/api/models/test', route => {
+    calls.push('test');
+    return json(route, 200, { success: true });
+  });
+  await page.route('**/api/models', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    calls.push('add');
+    expect(route.request().postDataJSON()).toMatchObject({
+      endpoint: 'http://127.0.0.1:8000', provider: 'custom-openai', modelId: 'served-model',
+      metadata: { dataPolicy: { hosting: 'local' } },
+    });
+    return json(route, 200, { success: true });
+  });
+  await page.goto('/models');
+  const panel = page.getByRole('region', { name: 'Local models' });
+  const engine = panel.getByLabel('Local engine');
+  await panel.getByRole('button', { name: 'Scan hardware' }).click();
+  await expect(panel.getByRole('button', { name: 'Install' })).toBeVisible();
+  await engine.selectOption('llama.cpp');
+  await expect(panel.getByText('ollama-sample')).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Scan hardware' }).click();
+  await panel.getByText('Run with llama.cpp').click();
+  await expect(panel.locator('code')).toContainText('llama-server -hf llama.cpp-sample:Q4_K_M');
+  await panel.getByLabel('Task').selectOption('coding');
+  await expect(panel.getByText(/No suggested model/)).toBeVisible();
+  await engine.selectOption('vllm');
+  await panel.getByRole('button', { name: 'Scan hardware' }).click();
+  await panel.getByText('Run with vLLM').click();
+  await expect(panel.locator('code')).toContainText('vllm serve vllm-sample');
+  await expect(panel.getByRole('button', { name: 'Install' })).toHaveCount(0);
+  await panel.getByText('Connect a running vLLM model').click();
+  await panel.getByRole('button', { name: 'Find models' }).click();
+  await expect(panel.getByLabel('Model ID')).toHaveValue('served-model');
+  await expect(panel.getByRole('button', { name: 'Test and add' })).toBeDisabled();
+  await panel.getByLabel(/I trust this server/).check();
+  await panel.getByRole('button', { name: 'Test and add' }).click();
+  await expect(panel.getByText(/Added served-model/)).toBeVisible();
+  expect(calls).toEqual(['test', 'add']);
+});
+
+test('mixed host distinguishes shared graphics memory from a discrete card', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/models/recommend?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const selectedGpu = params.get('gpu') || 'apu';
+    const unified = selectedGpu === 'apu';
+    return json(route, 200, { hardware: {
+      selectedGpu, unified, platform: 'linux', cpu: { arch: 'x64', cores: 8 }, ramMB: 81920,
+      gpus: [
+        { id: 'apu', name: 'Integrated', vendor: 'amd', vramMB: 16384, sharedMemoryMB: 39936, unifiedMemory: true },
+        { id: 'card', name: 'Discrete', vendor: 'amd', vramMB: 32768, sharedMemoryMB: 39936 },
+      ],
+    }, scored: [] });
+  });
+  await page.goto('/models');
+  const panel = page.getByRole('region', { name: 'Local models' });
+  await panel.getByText('Scan hardware').click();
+  await expect(panel.getByText(/16.0 GiB reserved for graphics/)).toContainText('39.0 GiB');
+  await expect(panel.getByText(/Ollama can use the shared pool/)).toBeVisible();
+  await panel.getByRole('combobox', { name: /Estimate for/ }).selectOption('card');
+  await expect(panel.getByText('32.0 GiB VRAM')).toBeVisible();
+  await expect(panel.getByText(/shared pool/)).toHaveCount(0);
+  await panel.getByLabel('Local engine').selectOption('llama.cpp');
+  await panel.getByText('Scan hardware').click();
+  await expect(panel.getByText(/offload settings/)).toBeVisible();
+});

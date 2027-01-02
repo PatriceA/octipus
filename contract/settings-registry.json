@@ -239,7 +239,7 @@
       "category": "ollama",
       "valueType": "boolean",
       "defaultValue": false,
-      "description": "This host shares one memory pool between GPU and CPU (an APU, or any unified-memory design). Model recommendations are then scored against the whole pool instead of the firmware VRAM carve-out, which is not a speed boundary on such a machine. Auto-detected on Apple Silicon; set it by hand on an AMD APU, where Linux exposes no way to tell one from a discrete card.",
+      "description": "Estimate Ollama model fit using reserved graphics memory and the driver’s shared memory allowance on a single AMD APU when ROCm detection is unavailable. Apple Silicon and AMD GPUs identified as APUs by rocminfo are detected automatically.",
       "isSecret": false,
       "envVar": "OLLAMA_UNIFIED_MEMORY",
       "check": {

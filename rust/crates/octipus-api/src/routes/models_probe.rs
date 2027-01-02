@@ -345,6 +345,12 @@ async fn cli_connection(state: &Arc<AppState>, model: &str) -> Result<Value, Str
     )
 }
 
+fn keyless_local(provider: &str, endpoint: &str, meta: &Value) -> bool {
+    provider == "custom-openai"
+        && super::engine_port(endpoint).is_some()
+        && meta["customProvider"] == json!({"auth":{"type":"bearer"}})
+}
+
 async fn test_connection(
     state: &Arc<AppState>,
     user: &str,
@@ -386,15 +392,16 @@ async fn test_connection(
                     "metadata.customProvider config is required for custom providers",
                 ));
             }
-            let Some(key) = custom_api_key(state, reference, user).await else {
+            let key = custom_api_key(state, reference, user).await;
+            if key.is_none() && (reference.is_some() || !keyless_local(provider, endpoint, meta)) {
                 return Ok(failure(format!(
                     "Could not resolve API key (apiKeyRef='{}'). Use 'env:VAR_NAME' or store in vault.",
                     reference.unwrap_or("<none>")
                 )));
-            };
+            }
             let dialect = custom_dialect(other).ok_or("Missing custom protocol")?;
             max = 16;
-            Provider::new(provider, dialect, endpoint, Some(key))
+            Provider::new(provider, dialect, endpoint, key)
                 .map_err(|e| e.to_string())?
                 .with_custom(CustomEndpoint::from_metadata(&meta["customProvider"]))
         }
