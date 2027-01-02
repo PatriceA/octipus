@@ -1185,6 +1185,17 @@ async fn model_install_and_probes_use_rust_and_scope_jobs() {
 
     let provider = Router::new()
         .route(
+            "/v1/models",
+            axum::routing::get(|| async { axum::Json(json!({"data":[{"id":"local-model"}]})) }),
+        )
+        .route(
+            "/v1/chat/completions",
+            axum::routing::post(|headers: axum::http::HeaderMap| async move {
+                assert!(!headers.contains_key("authorization"));
+                axum::Json(json!({"choices":[{"message":{"role":"assistant","content":"ok"}}]}))
+            }),
+        )
+        .route(
             "/api/tags",
             axum::routing::get(|| async {
                 axum::Json(json!({"models":[{"name":"qwen3.5:0.8b"}]}))
@@ -1213,7 +1224,7 @@ async fn model_install_and_probes_use_rust_and_scope_jobs() {
     let server = tokio::spawn(async move { axum::serve(socket, provider).await.unwrap() });
     let _stop = test_support::AbortOnDrop(server.abort_handle());
     let env = [
-        ("OLLAMA_URL".to_owned(), url),
+        ("OLLAMA_URL".to_owned(), url.clone()),
         ("LITELLM_URL".to_owned(), "http://127.0.0.1:1".to_owned()),
     ]
     .into();
@@ -1289,6 +1300,30 @@ async fn model_install_and_probes_use_rust_and_scope_jobs() {
         reply,
         json!({"success":true,"message":"Model responded: \"ok\""})
     );
+
+    for engine in ["llama.cpp", "vllm"] {
+        let path = format!("/api/models/recommend?engine={engine}");
+        let (status, reply) = call(&app, Method::POST, &path, A, None).await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(
+            reply["scored"][0]["entry"]["quant"],
+            if engine == "vllm" { "BF16" } else { "Q4_K_M" }
+        );
+    }
+    let discover = "/api/models/discover";
+    let req = json!({"endpoint":format!("{url}/v1")});
+    assert_eq!(
+        call(&app, Method::POST, discover, M, Some(req.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (_, reply) = call(&app, Method::POST, discover, A, Some(req)).await;
+    assert_eq!(reply["models"][0], "local-model", "{reply}");
+    let (_,reply)=call(&app,Method::POST,"/api/models/test",A,Some(json!({
+        "provider":"custom-openai","modelId":"local-model","endpoint":url,"metadata":{"customProvider":{"auth":{"type":"bearer"}}}
+    }))).await;
+    assert_eq!(reply["success"], true, "{reply}");
 
     let (status, reply) = call(
         &app,

@@ -1,20 +1,30 @@
 'use client';
 
-import { Check, ChevronDown, Cpu, Download, Gauge, HardDrive, Sparkles, TriangleAlert } from 'lucide-react';
+import { Check, Cpu, Download } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { LocalEngineConnection, engines, type AddModel, type Engine } from './local-engine-connection';
 import { api } from '@/lib/api';
 import { useGateway, useGatewayMessages } from '@/lib/gateway-context';
 
 // API response shapes for the hwfit recommender (mirrors src/capabilities/hwfit).
 interface DetectedGpu {
+  id: string;
+  unifiedMemory?: boolean;
+  sharedMemoryMB?: number;
+  budgetMB?: number;
   vendor: string;
   name: string;
   vramMB: number;
+  freeMB?: number | null;
 }
 interface HardwareProfile {
   gpus: DetectedGpu[];
   totalVramMB: number;
   ramMB: number;
+  availableRamMB?: number | null;
+
+  unified?: boolean;
+  selectedGpu?: string;
   cpu: { cores: number; arch: string };
   platform: string;
   source: string[];
@@ -55,14 +65,18 @@ interface InstallJob {
   error?: string;
 }
 
-const fmtGB = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+const fmtGB = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GiB` : `${mb} MiB`);
 
 export interface RecommendedModelsPanelProps {
   /** Called after a model is successfully installed + bound, to refresh the list. */
   onInstalled: () => void;
+  onAdd: AddModel;
 }
 
-export function RecommendedModelsPanel({ onInstalled }: RecommendedModelsPanelProps) {
+export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModelsPanelProps) {
+  const [engine, setEngine] = useState<Engine>('ollama');
+  const [connecting, setConnecting] = useState(false);
+  const [topic, setTopic] = useState('');
   const [scanning, setScanning] = useState(false);
   const [hardware, setHardware] = useState<HardwareProfile | null>(null);
   const [scored, setScored] = useState<ScoredModel[]>([]);
@@ -103,11 +117,15 @@ export function RecommendedModelsPanel({ onInstalled }: RecommendedModelsPanelPr
     if (job) jobHandlersRef.current.get(job.modelId)?.(job);
   });
 
-  const scan = async () => {
+  const scan = async (gpu?: string) => {
     setScanning(true);
+    setHardware(null);
+    setScored([]);
+    setShowAll(false);
+    setTopic('');
     setError('');
     try {
-      const res = await api.post<RecommendResponse>('/models/recommend');
+      const res = await api.post<RecommendResponse>(`/models/recommend?engine=${engine}${gpu ? `&gpu=${encodeURIComponent(gpu)}` : ''}`);
       if (res.error) {
         setError(res.error);
         return;
@@ -187,190 +205,145 @@ export function RecommendedModelsPanel({ onInstalled }: RecommendedModelsPanelPr
     setTimeout(tick, 600);
   };
 
-  // Runnable models (fits + overspill) show in the main list; too-big hides
-  // behind "show more". `showAll` reveals the too-big tier as well.
-  const visible = showAll ? scored : scored.filter((s) => s.recommended || s.fitTier !== 'too-big');
-  const hasResults = hardware !== null || scored.length > 0;
+  const filtered = scored.filter(row => !topic || row.entry.topics.includes(topic));
+  const picks = filtered.filter(row => row.recommended && row.fitTier !== 'too-big');
+  const visible = showAll ? filtered : picks;
+  const selected = hardware?.gpus.find(gpu => gpu.id === hardware.selectedGpu);
+  const hasGpu = hardware && hardware.gpus.length > 0 && !hardware.unified;
+  const topics = [...new Set(scored.flatMap(row => row.entry.topics))].sort();
+  const running = Object.values(jobs).some(job => ['pulling', 'registering'].includes(job.status));
 
   return (
-    <div className="border border-outline-variant/10 rounded-xs bg-surface-container-low p-4 space-y-4">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xs bg-primary/10 flex items-center justify-center">
-            <Sparkles className="w-4.5 h-4.5 text-primary" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-on-surface">Recommended for your hardware</h2>
-            <p className="text-sm text-on-surface-variant">
-              Scan this machine and install a local model that fits, served via Ollama.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {hasResults && (
-            <button
-              onClick={() => setCollapsed((c) => !c)}
-              aria-expanded={!collapsed}
-              title={collapsed ? 'Expand scan results' : 'Collapse scan results'}
-              className="p-2 rounded-full hover:bg-surface-container-high cursor-pointer text-on-surface-variant"
-            >
-              <ChevronDown className={`w-4 h-4 transition-transform ${collapsed ? '-rotate-90' : ''}`} />
-            </button>
-          )}
-          <button
-            onClick={scan}
-            disabled={scanning}
-            className="px-4 py-2 bg-linear-to-r from-primary to-primary-container text-on-primary rounded-full hover:opacity-90 disabled:opacity-50 cursor-pointer font-medium whitespace-nowrap"
-          >
+    <section aria-label="Local models" className="rounded-xl border border-outline-variant/50 bg-surface-container-low p-4 space-y-3">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h2 className="font-semibold flex items-center gap-2"><Cpu className="size-5 text-primary" /> Local models</h2>
+        <div className="flex gap-2 flex-wrap">
+          <select aria-label="Local engine" value={engine} disabled={scanning || connecting || running}
+            className="text-sm rounded-lg bg-surface-container-high px-3 py-2"
+            onChange={event => {
+              setEngine(event.target.value as Engine);
+              setHardware(null); setScored([]); setError('');
+            }}>
+            {Object.entries(engines).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+          <button onClick={() => scan(hardware?.selectedGpu)} disabled={scanning || running}
+            className="px-4 py-2 text-sm font-medium bg-primary text-on-primary rounded-full disabled:opacity-50">
             {scanning ? 'Scanning…' : hardware ? 'Re-scan' : 'Scan hardware'}
           </button>
         </div>
       </div>
-
-      {error && (
-        <div className="bg-error/10 border border-error/20 rounded-xs px-3 py-2 text-error text-sm">{error}</div>
-      )}
-
-      {!collapsed && hardware && (
-        <div className="flex flex-wrap gap-3 text-sm text-on-surface-variant">
-          <span className="inline-flex items-center gap-1.5">
-            <HardDrive className="w-4 h-4" />
-            {hardware.gpus.length > 0
-              ? `${hardware.gpus.map((g) => g.name).join(', ')} · ${fmtGB(hardware.totalVramMB)} VRAM`
-              : 'No GPU detected (CPU-only)'}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Cpu className="w-4 h-4" />
-            {hardware.cpu.cores} cores · {fmtGB(hardware.ramMB)} RAM
-          </span>
-          <span className="text-xs opacity-70">detected via {hardware.source.join(', ')}</span>
-        </div>
-      )}
-
-      {!collapsed && visible.length > 0 && (
-        <div className="space-y-2">
-          {visible.map((s) => (
-            <ModelRow key={s.entry.id} scored={s} hardware={hardware} job={jobs[s.entry.id]} onInstall={() => install(s.entry)} />
-          ))}
-          {scored.length > visible.length && (
-            <button
-              onClick={() => setShowAll(true)}
-              className="text-sm text-primary hover:underline cursor-pointer"
-            >
-              Show {scored.length - visible.length} more (don&apos;t fit this hardware)
-            </button>
-          )}
-        </div>
-      )}
-
-      {collapsed && hasResults && (
-        <p className="text-sm text-on-surface-variant">
-          Scan results hidden.{' '}
-          <button onClick={() => setCollapsed(false)} className="text-primary hover:underline cursor-pointer">
-            Show
+      <p className="text-sm text-on-surface-variant">
+        Check the Octipus server’s memory for {engines[engine]} models.
+        {engine === 'ollama' ? ' Checks download sizes with the Ollama registry.' : ' Uses offline estimates. Start the engine separately.'}
+      </p>
+      {engine !== 'ollama' && <LocalEngineConnection key={engine} engine={engine} onAdd={onAdd} busy={connecting} onBusy={setConnecting} />}
+      {error && <p role="alert" className="text-error text-sm">{error}</p>}
+      {hardware && <>
+        <div className="flex flex-wrap gap-2 justify-between text-sm">
+          <span>{hardware.platform} · {hardware.cpu.arch} · {hardware.cpu.cores} CPU threads · {hardware.ramMB ? fmtGB(hardware.ramMB) + ' OS-visible RAM' : 'RAM unknown'}
+            {hardware.availableRamMB != null && ` (${fmtGB(hardware.availableRamMB)} available)`}</span>
+          <button aria-expanded={!collapsed} className="text-primary underline" onClick={() => setCollapsed(!collapsed)}>
+            {collapsed ? 'Show results' : 'Hide results'}
           </button>
-        </p>
-      )}
-    </div>
+        </div>
+        {!collapsed && <div className="space-y-3 text-sm">
+          {hardware.gpus.length > 1 && <label className="block">
+            Estimate for
+            <select className="my-1 block max-w-full bg-surface-container-high p-2 rounded-lg"
+              value={hardware.selectedGpu} disabled={scanning || running}
+              onChange={event => void scan(event.target.value)}>
+              {hardware.gpus.map(g => <option key={g.id} value={g.id}>
+                {g.name} · {g.unifiedMemory ? 'unified' : 'separate VRAM'}
+              </option>)}
+            </select>
+            <span className="text-on-surface-variant">Changing this estimate doesn’t switch the engine’s GPU.</span>
+          </label>}
+          {!hardware.gpus.length && <p>No GPU visible to Octipus. Check device access if you expected one.</p>}
+          {selected && <div className="space-y-1">
+            <p className="font-medium">{selected.name} · {selected.unifiedMemory ? 'Unified memory' : 'Separate graphics memory'}</p>
+            <p>{fmtGB(selected.vramMB)} {selected.vendor === 'apple' ? 'shared GPU allowance' : selected.unifiedMemory ? 'reserved for graphics' : 'VRAM'}
+              {selected.freeMB != null && ` (${fmtGB(selected.freeMB)} free)`}
+              {selected.unifiedMemory && !!selected.sharedMemoryMB && ` · up to ${fmtGB(selected.sharedMemoryMB)} of system RAM accessible to the GPU`}
+            </p>
+            {selected.unifiedMemory && selected.vendor !== 'apple' && engine === 'ollama' &&
+              <p>Ollama can use the shared pool beyond the graphics reservation. Crossing the reservation alone doesn’t imply slower memory.</p>}
+            {selected.unifiedMemory && selected.vendor !== 'apple' && engine === 'llama.cpp' &&
+              <p>Estimates use the graphics reservation. Larger models may use system RAM depending on the backend and offload settings.</p>}
+            {!!selected.budgetMB && <p>Estimated GPU budget for {engines[engine]} · {fmtGB(selected.budgetMB)}</p>}
+          </div>}
+          <p className="text-on-surface-variant">Estimates include room for short conversations. Longer context and parallel requests need more memory.
+            {engine === 'vllm' && ' Assumes one dedicated GPU and BF16 weights. The sample command reserves 85% of GPU memory. Check GPU support and free space before starting.'}</p>
+          <div className="flex justify-between gap-2 flex-wrap">
+            <label>Task <select className="bg-surface-container-high rounded-lg p-2" value={topic}
+              onChange={event => { setTopic(event.target.value); setShowAll(false); }}>
+              <option value="">All tasks</option>
+              {topics.map(name => <option key={name}>{name}</option>)}
+            </select></label>
+            {filtered.length > picks.length && <button className="text-primary underline" onClick={() => setShowAll(!showAll)}>
+              {showAll ? 'Top picks only' : `Compare all ${filtered.length} models`}
+            </button>}
+          </div>
+          {!picks.length && <p role="status">{engine === 'vllm' && !hasGpu
+            ? 'These vLLM suggestions require a dedicated GPU. Try llama.cpp or Ollama for CPU or Apple Silicon.'
+            : 'No suggested model fits the detected memory. Free memory and scan again or try another engine.'}</p>}
+          {visible.map(row => <ModelRow key={row.entry.id} row={row} engine={engine}
+            job={jobs[row.entry.id]} onInstall={() => install(row.entry)} />)}
+        </div>}
+      </>}
+    </section>
   );
 }
 
-function ModelRow({
-  scored,
-  hardware,
-  job,
-  onInstall,
-}: {
-  scored: ScoredModel;
-  hardware: HardwareProfile | null;
-  job?: InstallJob;
-  onInstall: () => void;
+function ModelRow({ row, engine, job, onInstall }: {
+  row: ScoredModel; engine: Engine; job?: InstallJob; onInstall: () => void;
 }) {
-  const { entry, fitTier, recommended, note, promptTier, promptTierNote } = scored;
-  const modeBadge =
-    promptTier === 'full'
-      ? 'bg-primary/10 text-primary'
-      : promptTier === 'lite'
-        ? 'bg-tertiary/10 text-tertiary'
-        : 'bg-surface-container-high text-on-surface-variant';
-  const budgetRef = hardware?.totalVramMB || entry.vramMB;
-  const barPct = Math.min(100, Math.round((entry.vramMB / Math.max(budgetRef, 1)) * 100));
-  const installed = job?.status === 'done';
-  // Three-tier fit: green (fits VRAM), amber (RAM overspill — slower), red (too big).
-  const barColor = fitTier === 'fits' ? 'bg-primary' : fitTier === 'overspill' ? 'bg-tertiary' : 'bg-error';
-
+  const { entry, recommended, fitTier } = row;
+  const tooBig = fitTier === 'too-big';
+  const [copyStatus, setCopyStatus] = useState('');
+  const parser = entry.id.includes('Qwen3.5-') ? 'qwen3_coder' : 'hermes';
+  const launch = engine === 'vllm'
+    ? `vllm serve ${entry.id} --host 127.0.0.1 --port 8000 --max-model-len 4096 --gpu-memory-utilization 0.85 --enable-auto-tool-choice --tool-call-parser ${parser}${entry.id.includes('Qwen3') ? ' --reasoning-parser qwen3' : ''}`
+    : `llama-server -hf ${entry.id}:${entry.quant} --host 127.0.0.1 --port 8080 --jinja -c 4096`;
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5 rounded-xs border border-outline-variant/10 bg-surface">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="font-medium text-on-surface truncate">{entry.id}</span>
-          {recommended && (
-            <span className="text-[10px] uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">
-              Recommended
-            </span>
-          )}
-          {entry.topics.map((t) => (
-            <span key={t} className="text-[10px] px-1.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant">
-              {t}
-            </span>
-          ))}
-          {promptTier && (
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${modeBadge}`} title={promptTierNote}>
-              {promptTier} mode
-            </span>
-          )}
+    <div className="p-3 bg-surface rounded-lg space-y-2">
+      <div className="flex justify-between gap-2 flex-wrap items-center">
+        <div className="min-w-0">
+          <span className="font-semibold [overflow-wrap:anywhere]">{entry.id}</span>
+          {recommended && !tooBig && <span className="ml-2 text-xs text-primary">Top pick</span>}
+          <p className="text-xs text-on-surface-variant mt-1">
+            {entry.topics.join(' · ')} · {entry.quant} · about {fmtGB(entry.vramMB)} · {' '}
+            {tooBig ? 'Above budget' : fitTier === 'overspill' ? 'May need system RAM' : 'Fits estimated budget'}
+          </p>
         </div>
-        <div className="mt-1.5 flex items-center gap-2">
-          <div className="h-1.5 w-28 rounded-full bg-surface-container-high overflow-hidden">
-            <div className={`h-full ${barColor}`} style={{ width: `${barPct}%` }} />
-          </div>
-          <span className="text-xs text-on-surface-variant">
-            {fmtGB(entry.vramMB)} {entry.sizeSource === 'live' ? '' : '(est.)'}
-          </span>
-          {fitTier === 'overspill' && (
-            <span className="text-xs text-tertiary inline-flex items-center gap-1" title="Larger than VRAM — Ollama spills into RAM. Runs, but slower.">
-              <Gauge className="w-3 h-3" /> RAM overspill — slower
-            </span>
-          )}
-          {fitTier === 'too-big' && (
-            <span className="text-xs text-error inline-flex items-center gap-1">
-              <TriangleAlert className="w-3 h-3" /> too big for this machine
-            </span>
-          )}
-        </div>
-        {(note || job?.error) && (
-          <p className={`mt-1 text-xs ${job?.error ? 'text-error' : 'text-on-surface-variant'}`}>{job?.error ?? note}</p>
-        )}
-        {promptTierNote && (
-          <p className="mt-1 text-xs text-on-surface-variant">As default: {promptTierNote}.</p>
-        )}
+        {engine === 'ollama' && !tooBig && (job?.status === 'done'
+          ? <span role="status"><Check className="inline size-4" /> Installed</span>
+          : job && job.status !== 'error'
+            ? <span role="status">{job.status} {job.percent}%</span>
+            : <button className="border border-outline-variant rounded-full px-3 py-2" onClick={() => {
+              if (window.confirm(`Download ${entry.id} with Ollama and make it primary for ${entry.topics.join(', ')}? This replaces current primary assignments for those tasks.`)) onInstall();
+            }}><Download className="inline size-4" /> Install</button>)}
       </div>
-
-      <div className="shrink-0">
-        {installed ? (
-          <span className="inline-flex items-center gap-1 text-sm text-primary">
-            <Check className="w-4 h-4" /> Installed
-          </span>
-        ) : job && job.status !== 'error' ? (
-          <div className="w-28">
-            <div className="h-1.5 rounded-full bg-surface-container-high overflow-hidden">
-              <div className="h-full bg-primary transition-all" style={{ width: `${job.percent}%` }} />
-            </div>
-            <span className="text-xs text-on-surface-variant capitalize flex items-center gap-1.5">
-              <span aria-hidden className="dot dot-live bg-primary text-primary" />
-              {job.status} {job.percent}%
-            </span>
-          </div>
-        ) : (
-          <button
-            onClick={onInstall}
-            className="px-3 py-1.5 text-sm border border-outline-variant/20 rounded-full hover:bg-surface-container-high cursor-pointer inline-flex items-center gap-1.5 text-on-surface"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Install
-          </button>
-        )}
-      </div>
+      {job?.error && <p role="alert" className="text-error">{job.error}</p>}
+      {row.note && <p>{row.note}</p>}
+      <details>
+        <summary className="text-primary cursor-pointer">{engine === 'ollama' ? 'Model details' : `Run with ${engines[engine]}`}</summary>
+        {engine !== 'ollama' && <>
+          <p className="my-2">With {engines[engine]} installed on the Octipus server, run this in a terminal to download the model from Hugging Face and start it. Then choose Connect above.</p>
+          <code className="block p-2 rounded-lg bg-surface-container-high [overflow-wrap:anywhere]">{launch}</code>
+          <button className="text-primary underline py-2 mr-2" onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(launch);
+              setCopyStatus('Copied.');
+            } catch {
+              setCopyStatus('Select and copy the command above.');
+            }
+          }}>Copy command</button>
+          <span role="status">{copyStatus}</span>
+        </>}
+        {entry.notes && <p className="mt-1">{entry.notes}</p>}
+        {engine === 'ollama' && <p>Weight size from {entry.sizeSource === 'live' ? 'the registry' : 'an offline estimate'}. Install sets this model as primary for {entry.topics.join(', ')}.</p>}
+        {engine === 'ollama' && row.promptTierNote && <p>As default, {row.promptTierNote}.</p>}
+      </details>
     </div>
   );
 }

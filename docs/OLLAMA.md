@@ -200,12 +200,12 @@ but you still have to *allocate* it via `num_ctx`.
   told that everything above 16 GB "spills into RAM, slower", which hid the
   best model the machine could run.
 
-  Apple Silicon is detected automatically. AMD is **not detectable** on Linux —
-  an APU and a discrete card expose the same sysfs surface, with no
-  `mem_info_vram_vendor` on current kernels and a GTT aperture that looks the
-  same on both — so set `ollama.unifiedMemory` (or `OLLAMA_UNIFIED_MEMORY=true`,
-  or `octi models recommend --unified` for a single run) and the recommender
-  scores against VRAM + GTT instead.
+  The Models page detects Apple Silicon and reads the APU flag from
+  `rocminfo` when available on Linux. Both integrated and discrete AMD
+  devices can expose GTT, so GTT alone never identifies an APU. On a
+  single AMD APU without ROCm detection, set `ollama.unifiedMemory` or
+  `OLLAMA_UNIFIED_MEMORY=true`. On mixed hosts, choose the GPU to estimate
+  after scanning. This selection does not change the engine configuration.
 
   The pool is bounded by GTT, not by installed RAM: 16 GB VRAM + 39 GB GTT on a
   96 GB machine gives a 55 GB budget, because the amdgpu driver sizes the

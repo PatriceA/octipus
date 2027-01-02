@@ -34430,6 +34430,24 @@
     "/api/models/recommend": {
       "post": {
         "operationId": "post /api/models/recommend",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "gpu",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "query",
+            "name": "engine",
+            "required": false,
+            "schema": {
+              "default": "ollama",
+              "enum": ["ollama", "llama.cpp", "vllm"],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "401": {
             "content": {

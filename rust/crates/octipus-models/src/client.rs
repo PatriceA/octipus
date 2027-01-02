@@ -301,13 +301,18 @@ impl Provider {
             "ollama" => OLLAMA_REQUEST_TIMEOUT,
             _ => REQUEST_TIMEOUT,
         };
-        let http = reqwest::Client::builder()
+        let base_url = base_url.into();
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(30))
-            .redirect(same_origin_redirects())
-            .build()
-            .map_err(|e| transport(e, &name))?;
+            .redirect(same_origin_redirects());
+        if name == "custom-openai"
+            && reqwest::Url::parse(&base_url).is_ok_and(|url| url.host_str() == Some("127.0.0.1"))
+        {
+            builder = builder.no_proxy();
+        }
+        let http = builder.build().map_err(|e| transport(e, &name))?;
         Ok(Self {
-            base_url: base_url.into().trim_end_matches('/').to_owned(),
+            base_url: base_url.trim_end_matches('/').to_owned(),
             name,
             dialect,
             api_key: api_key.filter(|k| !k.is_empty()),
@@ -404,6 +409,7 @@ impl Provider {
                 set_header(&mut headers, k, v.clone());
             }
             match &custom.auth {
+                CustomAuth::Bearer if key.is_empty() && self.name == "custom-openai" => {}
                 CustomAuth::Bearer => {
                     set_header(&mut headers, "Authorization", format!("Bearer {key}"));
                 }
