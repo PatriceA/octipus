@@ -35,6 +35,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Companion and chat
 
+- Keep the receipt of a running chat request for a day. If the server restarts during the turn, a retry with the same key gets an interruption notice after the heartbeat expires. It cannot silently start the same work again during that window.
+
 - Chat activity shows numbered sources, links and publication dates when available. It distinguishes search snippets from pages the agent read and flags individual read failures.
 
 - **New request** starts a fresh Companion conversation with its configured

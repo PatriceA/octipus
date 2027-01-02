@@ -2917,8 +2917,31 @@ pub(crate) mod idempotent {
         })
     }
 
+    // A mobile client can retry for hours after a restart. Keep a chat
+    // claim as long as a completed answer, even if its heartbeat stops.
+    // The short lease tells callers when to check history instead of polling.
+    const CHAT_PENDING: &str = "chat_pending";
+
+    async fn lookup(db: &PgPool, key: &str) -> Result<Option<Value>, sqlx::Error> {
+        let row: Option<(String, bool)> = sqlx::query_as(
+            "SELECT value, coalesce(expires_at <= now() + make_interval(secs => $2::bigint), false)
+               FROM kv_store WHERE key = $1 AND (expires_at IS NULL OR expires_at > now())",
+        )
+        .bind(key)
+        .bind(DONE_TTL - IN_PROGRESS_TTL)
+        .fetch_optional(db)
+        .await?;
+        Ok(row.and_then(|(raw, stale)| {
+            let mut stored: Value = serde_json::from_str(&raw).ok()?;
+            if stale && stored["s"] == CHAT_PENDING {
+                stored["s"] = json!("interrupted");
+            }
+            Some(stored)
+        }))
+    }
+
     /// `work`, with its claim on `key` kept alive however long it takes.
-    async fn held<T>(db: &PgPool, key: &str, work: impl Future<Output = T>) -> T {
+    async fn held<T>(db: &PgPool, key: &str, ttl: i64, work: impl Future<Output = T>) -> T {
         tokio::pin!(work);
         let mut renew = tokio::time::interval(RENEW);
         renew.tick().await;
@@ -2926,12 +2949,30 @@ pub(crate) mod idempotent {
             tokio::select! {
                 out = &mut work => return out,
                 _ = renew.tick() => {
-                    if let Err(err) = octipus_db::kv::expire(db, key, IN_PROGRESS_TTL).await {
+                    if let Err(err) = octipus_db::kv::expire(db, key, ttl).await {
                         tracing::warn!(%err, "A running request's idempotency claim was not renewed");
                     }
                 }
             }
         }
+    }
+
+    async fn in_progress(db: &PgPool, k: &str) -> Result<Response, Failure> {
+        let meta: Value = octipus_db::kv::get(db, &format!("{k}:meta"))
+            .await?
+            .and_then(|r| serde_json::from_str(&r).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        let mut body = meta;
+        body["error"] = json!(
+            "A request with this Idempotency-Key is still running; retry with the same key for its result"
+        );
+        body["code"] = json!("idempotency_in_progress");
+        body["status"] = json!("in_progress");
+        let mut res = Reply::status(StatusCode::CONFLICT, body).into_response();
+        res.headers_mut()
+            .insert("retry-after", HeaderValue::from_static("5"));
+        Ok(res)
     }
 
     /// Run `handler` once per (user, scope, key); a retry replays its result.
@@ -2969,11 +3010,16 @@ pub(crate) mod idempotent {
         let k = format!("idempotency:{scope}:{user}:{}", sha256(key));
         let print = sha256(&super::canonical(fingerprint));
         let deadline = Instant::now() + JOIN_WAIT;
+        let (pending, ttl) = if scope == "chat" {
+            (CHAT_PENDING, DONE_TTL)
+        } else {
+            ("p", IN_PROGRESS_TTL)
+        };
+        let claim =
+            json!({ "s": pending, "t": uuid::Uuid::new_v4().to_string(), "f": print }).to_string();
         loop {
-            let claim =
-                json!({ "s": "p", "t": uuid::Uuid::new_v4().to_string(), "f": print }).to_string();
-            if octipus_db::kv::set_if_absent(db, &k, &claim, IN_PROGRESS_TTL).await? {
-                let res = match held(db, &k, Box::pin(handler())).await {
+            if octipus_db::kv::set_if_absent(db, &k, &claim, ttl).await? {
+                let res = match held(db, &k, ttl, Box::pin(handler())).await {
                     Ok(reply) => reply.into_response(),
                     Err(failure) => {
                         octipus_db::kv::delete(db, &k).await?;
@@ -2994,10 +3040,7 @@ pub(crate) mod idempotent {
                 };
                 return Ok(reply.into_response());
             }
-            let stored: Option<Value> = octipus_db::kv::get(db, &k)
-                .await?
-                .and_then(|r| serde_json::from_str(&r).ok());
-            if let Some(stored) = &stored {
+            if let Some(stored) = lookup(db, &k).await? {
                 if stored.get("f").and_then(Value::as_str) != Some(print.as_str()) {
                     return Ok(Reply::status(
                         StatusCode::UNPROCESSABLE_ENTITY,
@@ -3005,7 +3048,13 @@ pub(crate) mod idempotent {
                     )
                     .into_response());
                 }
-                if stored.get("s").and_then(Value::as_str) == Some("d") {
+                if stored["s"] == "interrupted" {
+                    return Ok(Reply::status(StatusCode::CONFLICT, json!({
+                        "error": "The original request stopped reporting progress. Check the conversation before sending it again.",
+                        "code": "idempotency_interrupted"
+                    })).into_response());
+                }
+                if stored["s"] == "d" {
                     let v = &stored["v"];
                     let status = v["status"]
                         .as_u64()
@@ -3018,21 +3067,7 @@ pub(crate) mod idempotent {
                 }
             }
             if Instant::now() >= deadline {
-                let meta: Value = octipus_db::kv::get(db, &format!("{k}:meta"))
-                    .await?
-                    .and_then(|r| serde_json::from_str(&r).ok())
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| json!({}));
-                let mut body = meta;
-                body["error"] = json!(
-                    "A request with this Idempotency-Key is still running; retry with the same key for its result"
-                );
-                body["code"] = json!("idempotency_in_progress");
-                body["status"] = json!("in_progress");
-                let mut res = Reply::status(StatusCode::CONFLICT, body).into_response();
-                res.headers_mut()
-                    .insert("retry-after", HeaderValue::from_static("5"));
-                return Ok(res);
+                return in_progress(db, &k).await;
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
