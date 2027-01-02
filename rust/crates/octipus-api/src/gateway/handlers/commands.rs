@@ -723,7 +723,7 @@ impl Dispatcher {
             "help" => help(ctx).await,
             "status" => text(self.status(ctx)),
             "abort" => text(self.abort(ctx)),
-            "plan" => plan(ctx).await,
+            "plan" => plan(&self.db()?.0, ctx).await,
             "compact" if ctx.session.is_none() => text("No active session to compact."),
             "compact" => {
                 let (state, db) = self.db()?;
@@ -1645,7 +1645,7 @@ async fn save_plan(
 }
 
 /// `/plan`: `togglePlanMode`.
-async fn plan(ctx: &Ctx<'_>) -> Result<Out, String> {
+async fn plan(state: &crate::AppState, ctx: &Ctx<'_>) -> Result<Out, String> {
     let Some(session) = ctx.session else {
         return text("No active session.");
     };
@@ -1662,6 +1662,10 @@ async fn plan(ctx: &Ctx<'_>) -> Result<Out, String> {
         "off" => false,
         _ => !current,
     };
+    // Before the first message there is no row yet to keep the mode in.
+    if on {
+        ensure_session(state, ctx, session).await?;
+    }
     sqlx::query(
         "UPDATE sessions SET context = COALESCE(context, '{}'::jsonb) || jsonb_build_object('planMode', $2::boolean),
             updated_at = now() WHERE id = $1::uuid",
