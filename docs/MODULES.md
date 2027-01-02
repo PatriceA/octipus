@@ -28,7 +28,7 @@ spaces; settings, skills, the tools page and evaluations; backups.
 | `people` | Profiles of people, pets and organisations, the profiles tool, and the profile context agents get (the persona stays core) |
 | `voice` | Speech in the chat and the mobile app, the voice sockets, and phone calls ([VOICE.md](VOICE.md)) |
 | `channels` | Telegram, Slack, Discord, Mattermost, Teams and WhatsApp, group channels, linking a chat, and the messaging tool ([CHANNELS.md](CHANNELS.md)); the in-app chat and notifications stay core |
-| `recall` | Context hooks: knowledge passages and the notes index handed to agents as they start ([CONTEXT-HOOKS.md](CONTEXT-HOOKS.md)) |
+| `recall` | Context hooks: knowledge passages and hooks of your own handed to agents as they start. The notes index runs without it ([CONTEXT-HOOKS.md](CONTEXT-HOOKS.md)) |
 
 ## Modules that move to plugins
 

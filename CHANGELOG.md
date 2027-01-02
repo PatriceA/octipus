@@ -9,6 +9,7 @@ labels reflect blast radius, not contract guarantees.
 
 ### Smaller models
 
+- Agents always see which notes you have, also without the `recall` module. Turn it off with the **Notes index** hook or `contextHooks.enabled`.
 - OpenRouter models without `temperature` support no longer fail with a 404 on tool and JSON requests, which stopped skill distillation and merging.
 - A failed distillation model call returns an error at once. Before, the next action waited for a recovery approval.
 

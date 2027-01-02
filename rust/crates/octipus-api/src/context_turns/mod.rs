@@ -306,7 +306,7 @@ async fn begin(state: &AppState, start: Typed) -> Outcome {
         .unwrap_or(true);
     let recall_on =
         crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("recall");
-    if !enabled || !recall_on {
+    if !enabled {
         return Outcome::default();
     }
     let max_tokens = settings
@@ -317,7 +317,20 @@ async fn begin(state: &AppState, start: Typed) -> Outcome {
         .unwrap_or(DEFAULT_MAX_TOKENS);
     let protection_on =
         crate::routes::tool_registry::modules_on(&settings.modules_enabled).contains("protection");
-    run(state, db, &start, space.as_ref(), max_tokens, protection_on).await
+    let on = Modules {
+        recall: recall_on,
+        protection: protection_on,
+    };
+    run(state, db, &start, space.as_ref(), max_tokens, on).await
+}
+
+/// The modules a start depends on.
+#[derive(Clone, Copy)]
+struct Modules {
+    /// Off: of all hooks only the built-in notes index runs. Notes are always
+    /// there, and an agent that does not know of any does not look for them.
+    recall: bool,
+    protection: bool,
 }
 
 /// Who reads the replies, as far as hooks care (`sessionAudience` →
@@ -394,7 +407,7 @@ async fn run(
     start: &Typed,
     space: Option<&KnowledgeScope>,
     max_tokens: usize,
-    protection_on: bool,
+    on: Modules,
 ) -> Outcome {
     let started = Instant::now();
     let Ok(Ok(hooks)) = tokio::time::timeout(
@@ -413,6 +426,7 @@ async fn run(
         .into_iter()
         .filter(|h| {
             h["enabled"].as_bool() == Some(true)
+                && (on.recall || h["builtin"] == "notes-index")
                 && h["events"]
                     .as_array()
                     .is_some_and(|e| e.iter().any(|e| e.as_str() == Some(start.event)))
@@ -460,7 +474,7 @@ async fn run(
 
     // The shared budget in list order; a failed commit leaves its block out
     // and gives its tokens back to a block left out before.
-    let levels = SessionLevels::new(db.clone(), protection_on);
+    let levels = SessionLevels::new(db.clone(), on.protection);
     loop {
         let spent: usize = kept
             .iter()
@@ -1211,7 +1225,7 @@ async fn notes_index(
             .collect()
     };
     let mut lines = vec![format!(
-        "The user keeps {n} note{} in Octipus. Look there first for anything about them, their work or their company (search_notes, read_note).",
+        "The user keeps {n} note{} in Octipus. Look there before you say you do not know something (notes__search_notes, or notes__list_notes; then notes__read_note).",
         if n == 1 { "" } else { "s" }
     )];
     let (pinned, recent) = (titles(true), titles(false));
