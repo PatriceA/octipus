@@ -38,6 +38,18 @@ fn public(operation: &str) -> bool {
 }
 
 impl Found {
+    /// With what another part found.
+    pub fn add(&mut self, other: Self) {
+        self.all += &other.all;
+        self.wrong.extend(other.wrong);
+        for (operation, people) in other.answers {
+            let mine = self.answers.entry(operation).or_default();
+            for (who, answers) in people {
+                mine.entry(who).or_default().extend(answers);
+            }
+        }
+    }
+
     pub fn answer(
         &mut self,
         who: &str,

@@ -13,7 +13,7 @@ mod requests;
 mod seed;
 use crate::server;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
@@ -224,6 +224,7 @@ struct World {
     contract: Value,
     /// The gateway's messages, by kind.
     messages: Map<String, Value>,
+    part: usize,
     /// Her things in her own workspace, then in the shared one.
     sets: Vec<Ids>,
     rows: String,
@@ -316,15 +317,26 @@ impl World {
         }
     }
 
+    /// Carol reads the shared room and keeps her place in it. She is there
+    /// already, so `room.read` changes nothing, whenever it arrives.
+    async fn carol_has_read(&mut self) {
+        let (room, message) = (&self.sets[1]["sessions"], &self.sets[1]["messages"]);
+        let carol = PEOPLE[2].1;
+        let place = format!(
+            "INSERT INTO room_reads (session_id, user_id, last_read_message_id)
+               VALUES ('{room}', '{carol}', '{message}')
+               ON CONFLICT (session_id, user_id) DO UPDATE SET last_read_message_id = '{message}'"
+        );
+        exec(&self.db, place).await;
+        self.before = alices_rows(&self.db, &self.rows).await;
+    }
+
     /// The same with the gateway's messages.
     async fn others_on_the_gateway(&mut self, callers: &[&'static str]) {
         sign_in(&self.db).await;
-        for (kind, schema) in self
-            .messages
-            .clone()
-            .iter()
-            .filter(|(kind, _)| *kind != "auth")
-        {
+        let messages = self.messages.clone();
+        let messages = messages.iter().filter(|(kind, _)| *kind != "auth");
+        for (kind, schema) in messages.skip(self.part).step_by(PARTS) {
             let talk = callers.iter().map(|who| {
                 let (base, sets) = (&self.base, &self.sets);
                 async move {
@@ -332,7 +344,7 @@ impl World {
                     for ids in sets {
                         socket.send(&requests::frame(schema, kind, ids)).await;
                     }
-                    (*who, socket.hear(Duration::from_millis(300)).await)
+                    (*who, socket.hear(Duration::from_secs(1)).await)
                 }
             });
             let operation = format!("WS {kind}");
@@ -395,8 +407,40 @@ fn removes((operation, method, path): &Route) -> bool {
             .any(|e| path.ends_with(e))
 }
 
+/// The calls go one after another, as what changed is the fault of the last
+/// one. So they are dealt out to this many installs, which run side by side.
+const PARTS: usize = 6;
+
+/// The routes of this part. Those of one area (`/api/cases`, a group of tools)
+/// stay together and in order: one makes what the next one reads.
+fn dealt(all: Vec<Route>, part: usize) -> Vec<Route> {
+    let area = |path: &str| {
+        let path = path.strip_prefix("/api/").unwrap_or(path);
+        let path = path.strip_prefix("tools/").unwrap_or(path);
+        path.split('/').next().unwrap().to_owned()
+    };
+    let areas: BTreeSet<String> = all.iter().map(|r| area(r.2)).collect();
+    let mine: BTreeSet<String> = areas.into_iter().skip(part).step_by(PARTS).collect();
+    all.into_iter()
+        .filter(|r| mine.contains(&area(r.2)))
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nobody_reaches_what_belongs_to_somebody_else() {
+    let mut found = Found::default();
+    for part in futures_util::future::join_all((0..PARTS).map(calls)).await {
+        found.add(part);
+    }
+    // For reading: every answer.
+    if let Ok(out) = std::env::var("PERMISSIONS_OUT") {
+        std::fs::write(&out, &found.all).unwrap();
+    }
+    found.check();
+}
+
+/// What the calls of this part find, on an install of their own.
+async fn calls(part: usize) -> Found {
     let (_pg, url, db) = common::start_pg().await;
     people(&db).await;
     let mut sets = Vec::new();
@@ -447,16 +491,18 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
             .as_object()
             .unwrap()
             .clone(),
+        part,
         sets,
         before: BTreeMap::new(),
         listeners: Vec::new(),
         found: Found::default(),
     };
-    let routes: Vec<Route> = octipus_api::native_route_table()
+    let routes = octipus_api::native_route_table()
         .iter()
         .map(|r| (format!("{} {}", r.method, r.path), r.method, r.path))
         .collect();
-    let tools = world.tools().await;
+    let routes = dealt(routes, part);
+    let tools = dealt(world.tools().await, part);
     let some =
         |keep: &dyn Fn(&Route) -> bool| routes.iter().filter(|r| keep(r)).collect::<Vec<_>>();
 
@@ -470,22 +516,28 @@ async fn nobody_reaches_what_belongs_to_somebody_else() {
     world.alice(&first).await;
     world.alice(&last).await;
     std::mem::swap(&mut world.sets, &mut tool_sets);
+    world.carol_has_read().await;
     world.others_on_the_gateway(&strangers).await;
     world.subscribe().await;
+    // What everybody is told at first is not the fault of the next call.
+    world
+        .listen("WS after subscribing", Duration::from_secs(1))
+        .await;
     world.alice(&some(&|r| r.1 != "GET" && !removes(r))).await;
     // Admins may do much with the install, so only what names a person's thing.
     world
         .others(&["admin"], &some(&|r| requests::personal(r.2)))
         .await;
-    world.alice(&some(&removes)).await;
+    // A thing's parts before the thing.
+    let mut last = some(&removes);
+    last.sort_by_key(|r| std::cmp::Reverse(r.2.split('/').count()));
+    world.alice(&last).await;
     world
         .listen("WS while alice works", Duration::from_secs(1))
         .await;
 
-    // For reading: every answer, and the server's log.
     if let Ok(out) = std::env::var("PERMISSIONS_OUT") {
-        std::fs::write(&out, &world.found.all).unwrap();
-        std::fs::copy(work.path().join("server.log"), format!("{out}.log")).unwrap();
+        std::fs::copy(work.path().join("server.log"), format!("{out}.{part}.log")).unwrap();
     }
-    world.found.check();
+    world.found
 }

@@ -53,5 +53,8 @@ changed)
 esac
 
 echo "Tests: $filter" >&2
+target=${CARGO_TARGET_DIR:-target}
+[[ $target == /* ]] || target=$PWD/$target
+export OCTIPUS_TEST_LAUNCHER=$target/debug/octipus-egress-bridge
 exec scripts/without-node.sh cargo nextest run --workspace \
 	--features octipus/legacy-pglite-import --no-fail-fast -E "$filter" "$@"
