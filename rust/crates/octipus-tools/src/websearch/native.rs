@@ -16,7 +16,7 @@ const MAX_BYTES: usize = 4 * 1024 * 1024;
 struct Page {
     url: String,
     mime: String,
-    body: String,
+    body: Vec<u8>,
 }
 
 async fn read(mut response: reqwest::Response) -> Result<Page, String> {
@@ -48,7 +48,7 @@ async fn read(mut response: reqwest::Response) -> Result<Page, String> {
     Ok(Page {
         url,
         mime,
-        body: octipus_models::ssrf::body_text(&bytes),
+        body: bytes,
     })
 }
 
@@ -175,7 +175,7 @@ pub(super) async fn brave(
     )
     .await?;
     let data: Value =
-        serde_json::from_str(&body.body).map_err(|_| "Invalid Brave Search response")?;
+        serde_json::from_slice(&body.body).map_err(|_| "Invalid Brave Search response")?;
     let mut rows = Vec::new();
     for row in data["web"]["results"]
         .as_array()
@@ -349,7 +349,7 @@ impl<H: BrowserHost> WebSearch<H> {
         ctx: &ToolContext,
     ) -> Result<Value, String> {
         let page = public_get(&mwmbl_url(query), self, ctx).await?;
-        mwmbl_results(&page.body, query, limit)
+        mwmbl_results(&octipus_models::ssrf::body_text(&page.body), query, limit)
     }
 
     pub(super) async fn native_search(
@@ -362,7 +362,7 @@ impl<H: BrowserHost> WebSearch<H> {
         let page = public_get(&duck_url(query, time), self, ctx).await?;
         Ok(ranked(
             query,
-            duck_results(&page.body)?,
+            duck_results(&octipus_models::ssrf::body_text(&page.body))?,
             limit,
             "duckduckgo-http",
         ))
@@ -380,7 +380,7 @@ impl<H: BrowserHost> WebSearch<H> {
         );
         let page = public_get(&url, self, ctx).await?;
         let data: Value =
-            serde_json::from_str(&page.body).map_err(|_| "Invalid encyclopedia response")?;
+            serde_json::from_slice(&page.body).map_err(|_| "Invalid encyclopedia response")?;
         let mut rows = Vec::new();
         for entry in data["pages"]
             .as_array()
@@ -415,24 +415,40 @@ impl<H: BrowserHost> WebSearch<H> {
         ctx: &ToolContext,
     ) -> Result<Value, String> {
         let page = public_get(url, self, ctx).await?;
+        // Cite the publisher's link, never a signed redirect target.
+        let citation = crate::browser::display_url(url);
         let (title, text, published) = match page.mime.as_str() {
+            "application/pdf" => (
+                citation.clone(),
+                super::pdf::extract(&page.body).await?,
+                None,
+            ),
             "text/html" | "application/xhtml+xml" => {
                 let address = page.url.clone();
-                let article =
-                    tokio::task::spawn_blocking(move || extract_article(&page.body, &address))
-                        .await
-                        .map_err(|_| "Reader task failed")?
-                        .ok_or("Page too deeply nested")?;
+                let article = tokio::task::spawn_blocking(move || {
+                    extract_article(&octipus_models::ssrf::body_text(&page.body), &address)
+                })
+                .await
+                .map_err(|_| "Reader task failed")?
+                .ok_or("Page too deeply nested")?;
                 (article.title, article.text_content, article.published_at)
             }
             "text/plain" | "text/markdown" | "application/json" | "application/xml"
-            | "text/xml" => (page.url.clone(), page.body, None),
+            | "text/xml" => (
+                citation.clone(),
+                octipus_models::ssrf::body_text(&page.body),
+                None,
+            ),
             _ => return Err(format!("Unsupported content type: {}", page.mime)),
         };
         let text = text.trim();
         let full = js::utf16_len(text);
         let clipped = &text[..js::utf16_to_byte(text, limit.min(full)).min(text.len())];
-        let mut result = json!({"url":page.url,"title":title,"text":clipped,"textLength":js::utf16_len(clipped),"truncated":full>limit,"publishedAt":published,"extraction":"http"});
+        let mut result = json!({"url":citation,"title":title,"text":clipped,"textLength":js::utf16_len(clipped),"truncated":full>limit,"publishedAt":published,"extraction":"http"});
+        if page.mime == "application/pdf" {
+            result["extraction"] = json!("pdf");
+            result["pageLimit"] = json!(50);
+        }
         if matches!(page.mime.as_str(), "text/html" | "application/xhtml+xml")
             && (text.is_empty() || (full < 800 && bot_wall(text)))
         {
@@ -468,7 +484,7 @@ pub(super) async fn searx(
             .map_err(|e| e.without_url().to_string())?,
     )
     .await?;
-    serde_json::from_str(&page.body).map_err(|_| "SearXNG must have JSON output enabled".into())
+    serde_json::from_slice(&page.body).map_err(|_| "SearXNG must have JSON output enabled".into())
 }
 
 /// Check the configured provider only on an explicit administrator test.
@@ -504,7 +520,7 @@ pub async fn probe() -> Result<(), String> {
             .await?,
         )
         .await?;
-        mwmbl_results(&page.body, PROBE, 3).map(|_| ())
+        mwmbl_results(&octipus_models::ssrf::body_text(&page.body), PROBE, 3).map(|_| ())
     })
     .await
     .map_err(|_| "Search timed out".to_owned())?
