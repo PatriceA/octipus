@@ -134,7 +134,8 @@ fn composing(url: &str) -> ComposingFactory<Provider> {
                 model_from_workspace: false,
                 provider: "custom-openai".into(),
                 lite: true,
-                local: false,
+                // The recording is older than the direct file tools.
+                cli: true,
                 context_window: Some(128_000),
             })
         },
@@ -2077,7 +2078,7 @@ async fn a_toolbox_turn_gets_no_additional_mcp_or_plugin_tools() {
                 model_from_workspace: false,
                 provider: "custom-openai".into(),
                 lite: true,
-                local: false,
+                cli: false,
                 context_window: Some(128_000),
             },
             workspace_root: PathBuf::from("/nonexistent"),

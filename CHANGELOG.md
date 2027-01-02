@@ -37,6 +37,22 @@ labels reflect blast radius, not contract guarantees.
   model and tools. Protected web chats can start fresh without a local model.
   Keep the original history by default or explicitly delete the old session.
 
+### Agent measurements
+
+- Recorded runs now include the serving upstream, billed cost, cached and
+  reasoning tokens, error class and batch position, and the calls made inside
+  a codemode script. Values a provider does not report stay `null`.
+- Every model except a CLI agent now has the file and shell tools in its tool
+  list and calls them directly, also in sub-agents. Scripts (`codemode`) remain
+  for work of several steps and for all other tools.
+- Plan mode now refuses the tools that change files, as `/plan` says. Before,
+  only the agents it delegated to were held to that.
+- Agent instructions and tool descriptions name tools by their registered names.
+  Several roles were told to call artifact and phone tools that do not exist.
+- `OCTIPUS_EXPERIMENTS` and `OCTIPUS_OPENROUTER_ONLY` switch on experimental
+  error recovery and a fixed OpenRouter upstream for comparisons. Both are off
+  by default (docs/CONFIGURATION.md).
+
 ### Documents
 
 - Documents and chat attachments report incomplete Excel workbooks and name

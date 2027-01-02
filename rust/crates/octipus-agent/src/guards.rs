@@ -5,6 +5,7 @@
 //! The input guard is a signal, not a sandbox: the hard limits live in the
 //! tools and the permission system, as in Node.
 
+use crate::tool_errors::{ErrorClass, skill_tool};
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -548,14 +549,31 @@ impl FailureStreak {
 pub struct RepeatedFailures {
     /// Call key → (times failed, last error).
     failed: std::collections::HashMap<String, (u32, String)>,
+    /// A failure that the same call cannot get past is refused at once
+    /// (the `recovery` experiment).
+    strict: bool,
 }
 
 impl RepeatedFailures {
-    /// The refusal of `name(args)` when that exact call already failed twice.
+    /// Refuse a deterministic failure's first repetition already.
+    pub const fn be_strict(&mut self) {
+        self.strict = true;
+    }
+
+    /// The refusal of `name(args)` when that exact call already failed twice,
+    /// or once for good.
     #[must_use]
     pub fn refusal(&self, name: &str, args: &serde_json::Value) -> Option<String> {
-        let (times, error) = self.failed.get(&call_key(name, args))?;
-        if *times < 2 {
+        let (times, error) = self.failed.get(&call_key(name, args)).or_else(|| {
+            self.failed
+                .get(&skill_key(name, args).filter(|_| self.strict)?)
+        })?;
+        let allowed = if self.strict && ErrorClass::of(error).deterministic() {
+            1
+        } else {
+            2
+        };
+        if *times < allowed {
             return None;
         }
         let error = crate::text::js_slice(error, 0, 300);
@@ -576,12 +594,30 @@ impl RepeatedFailures {
     ) {
         let ran: Vec<_> = ran.into_iter().collect();
         if ran.iter().any(|(_, _, out)| out.is_ok()) {
-            for (times, _) in self.failed.values_mut() {
-                *times = (*times).min(1);
+            for (times, error) in self.failed.values_mut() {
+                let class = ErrorClass::of(error);
+                *times = match (self.strict, class.permanent(), class.deterministic()) {
+                    (true, true, _) => *times,
+                    (true, false, true) => 0,
+                    _ => (*times).min(1),
+                };
             }
+        }
+        // The person may have allowed now what was denied before.
+        if ran
+            .iter()
+            .any(|(name, _, out)| out.is_ok() && name.starts_with("request_"))
+        {
+            self.allow_denied();
         }
         for (name, args, out) in ran {
             if let Err(e) = out {
+                if self.strict
+                    && ErrorClass::of(e) == ErrorClass::InvalidReference
+                    && let Some(key) = skill_key(name, args)
+                {
+                    self.failed.insert(key, (1, e.clone()));
+                }
                 let entry = self.failed.entry(call_key(name, args)).or_default();
                 entry.0 += 1;
                 entry.1.clone_from(e);
@@ -589,10 +625,25 @@ impl RepeatedFailures {
         }
     }
 
+    /// Denied calls may be tried again: the person was asked, or wrote.
+    pub fn allow_denied(&mut self) {
+        if self.strict {
+            self.failed
+                .retain(|_, (_, e)| ErrorClass::of(e) != ErrorClass::Denied);
+        }
+    }
+
     /// Forget everything: a new run starts clean.
     pub fn clear(&mut self) {
         self.failed.clear();
     }
+}
+
+/// The key of every call of the skill tool `name` with the same skill: a
+/// skill it cannot use stays so, whatever file or script is named.
+pub(crate) fn skill_key(name: &str, args: &serde_json::Value) -> Option<String> {
+    let id = args.get("skill_id").filter(|_| skill_tool(name))?;
+    Some(call_key(name, &serde_json::json!({"any_call_of": id})))
 }
 
 /// `name` and `args` with object keys sorted, so key order does not matter.
@@ -655,6 +706,51 @@ mod tests {
         assert!(r.refusal("read_skill_resource", &a).is_none());
         r.record_round([("read_skill_resource", &a, &bad)]);
         assert!(r.refusal("read_skill_resource", &a).is_some());
+    }
+
+    #[test]
+    fn strict_refuses_deterministic_repeats_until_something_changed() {
+        let fail = |e: &str| -> Result<String, String> { Err(e.into()) };
+        let good: Result<String, String> = Ok("ok".into());
+        let a = serde_json::json!({"path": "x"});
+        let strict = |name: &str, out: &Result<String, String>| {
+            let mut r = RepeatedFailures::default();
+            r.be_strict();
+            r.record_round([(name, &a, out)]);
+            r
+        };
+        // Missing: refused now, allowed after a success that may have made it.
+        let mut r = strict("read", &fail("No such file"));
+        assert!(r.refusal("read", &a).is_some());
+        r.record_round([("write", &a, &good)]);
+        assert!(r.refusal("read", &a).is_none());
+        // File modes are the agent's to change, unlike a policy.
+        let mut r = strict("read", &fail("EACCES: permission denied, open 'x'"));
+        assert!(r.refusal("read", &a).is_some());
+        r.record_round([("shell", &a, &good)]);
+        assert!(r.refusal("read", &a).is_none());
+        // Denied: only the person's answer allows another try.
+        let mut r = strict("shell", &fail("Permission denied for shell.run"));
+        r.record_round([("read", &a, &good)]);
+        assert!(r.refusal("shell", &a).is_some());
+        r.record_round([("request_user_approval", &a, &good)]);
+        assert!(r.refusal("shell", &a).is_none());
+        // Transient and unknown failures keep the one retry.
+        for e in ["request timed out", "boom"] {
+            assert!(strict("t", &fail(e)).refusal("t", &a).is_none(), "{e}");
+        }
+        // A skill that cannot be used is refused for every script of it, not
+        // for another skill or another tool.
+        let call = |id: &str, s: &str| serde_json::json!({"skill_id": id, "script": s});
+        let (one, two, other) = (call("a", "1.py"), call("a", "2.py"), call("b", "1.py"));
+        let unassigned = fail("requires this skill to be assigned to the agent role.");
+        let mut r = RepeatedFailures::default();
+        r.be_strict();
+        r.record_round([("run_skill_script", &one, &unassigned)]);
+        r.record_round([("read", &a, &good)]);
+        assert!(r.refusal("run_skill_script", &two).is_some());
+        assert!(r.refusal("run_skill_script", &other).is_none());
+        assert!(r.refusal("read_skill_resource", &two).is_none());
     }
 
     #[test]

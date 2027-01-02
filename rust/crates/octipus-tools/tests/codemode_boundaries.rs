@@ -783,3 +783,85 @@ async fn untrusted_results_wrap_the_output_and_media_need_selection() {
         .unwrap();
     assert!(plain.contains("hi"));
 }
+
+/// A file tool set whose `filesystem__edit_file` may fail, as the script sees it.
+struct Files(Arc<Mutex<Vec<String>>>);
+
+impl CodemodeHost for Files {
+    fn tools(&self) -> Vec<HostTool> {
+        ["filesystem__read_file", "filesystem__edit_file"]
+            .map(|name| HostTool {
+                name: name.into(),
+                tool_id: Some("filesystem".into()),
+                ..HostTool::default()
+            })
+            .into()
+    }
+
+    fn call(&self, call: ToolCall) -> BoxFuture<'static, Result<NestedResult, ToolError>> {
+        self.0.lock().unwrap().push(call.name.clone());
+        Box::pin(async move {
+            Ok(if call.arguments.get("bad").is_some() {
+                NestedResult {
+                    error: Some("old_string not found".into()),
+                    ..NestedResult::default()
+                }
+            } else {
+                NestedResult {
+                    result: json!(format!("content of {}", call.arguments["path"])),
+                    ..NestedResult::default()
+                }
+            })
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_script_reports_what_it_completed_and_replays_nothing() {
+    let run = |recovery: bool, code: &'static str| async move {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let h = Codemode::new(Arc::new(Files(Arc::clone(&calls)))).with_recovery(recovery);
+        let err = h.execute(&args(json!(code))).await.unwrap_err();
+        let calls = calls.lock().unwrap().len();
+        (err.message().to_owned(), calls)
+    };
+    let partial = r#"const r = await tools.filesystem__read_file({path: "a"});
+        await tools.filesystem__edit_file({path: "a"});
+        await tools.filesystem__edit_file({path: "b", bad: 1});"#;
+    let (text, calls) = run(true, partial).await;
+    assert_eq!(calls, 3, "nothing ran twice");
+    assert!(
+        text.contains("Completed reads: #1 filesystem__read_file."),
+        "{text}"
+    );
+    assert!(
+        text.contains("their effects stand: #2 filesystem__edit_file. A command"),
+        "{text}"
+    );
+    assert!(
+        text.contains("partial effect: #3 filesystem__edit_file."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Result of #1 filesystem__read_file:\n\"content of"),
+        "{text}"
+    );
+    // Off, the report is Node's.
+    let (plain, calls) = run(false, partial).await;
+    assert_eq!(calls, 3);
+    assert!(
+        !plain.contains("Completed") && !plain.contains("Result of"),
+        "{plain}"
+    );
+    assert!(text.starts_with(plain.as_str()), "only added to: {plain}");
+    // What the script printed itself is not repeated, and a script that
+    // called nothing has nothing to report.
+    let printed = r#"text(await tools.filesystem__read_file({path: "a"})); throw new Error("x")"#;
+    let (text, _) = run(true, printed).await;
+    assert!(
+        text.contains("Completed reads") && !text.contains("Result of"),
+        "{text}"
+    );
+    let (text, _) = run(true, r#"throw new Error("x")"#).await;
+    assert!(!text.contains("Completed"), "{text}");
+}

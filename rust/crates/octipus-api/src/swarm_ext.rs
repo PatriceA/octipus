@@ -210,17 +210,15 @@ pub(crate) async fn space_role(
 }
 
 /// `session.context.planMode === true`.
-pub(crate) async fn plan_mode(db: &PgPool, session: &str) -> bool {
+pub(crate) async fn plan_mode(db: &PgPool, session: &str) -> Result<bool, String> {
     sqlx::query_scalar::<_, Option<bool>>(
         "SELECT (context->'planMode') = 'true'::jsonb FROM sessions WHERE id::text = $1",
     )
     .bind(session)
     .fetch_optional(db)
     .await
-    .ok()
-    .flatten()
-    .flatten()
-    .unwrap_or(false)
+    .map(|row| row.flatten().unwrap_or(false))
+    .map_err(|e| e.to_string())
 }
 
 /// `devProjectPathForSession`: the project of a dev-mode session.

@@ -6041,7 +6041,7 @@
   },
   {
    "name": "artifacts__create_live_artifact",
-   "description": "Create a persistent hosted artifact (dashboard, news feed, RSS reader, table). Returns `{ embedUrl, outerUrl, appUrl, shareUrl, visibility, warnings }`. `shareUrl` is the link to hand the user: `outerUrl` for `public`, in-app `appUrl` for `workspace` / `private` / `signed`. Signed external sharing requires a share-link token; never hand out a bare signed outerUrl. RECOMMENDED FLOW (toolbox-first — no hand-authored HTML): (a) `art_toolbox_search` / `art_toolbox_describe` to pick collector + widget + export tool ids; (b) call this with `sources: [{ name, kind: \"toolbox\", tool_id, config }]` and leave `html_template` empty; (c) after create, call `add_artifact_transform` / `add_artifact_widget` / `add_artifact_export` to fill in the page — widgets without a template render via the default CSS grid; (d) call `art_toolbox_validate` BEFORE add_* calls to fail fast on bad wiring. IMPORTANT: (1) If you DO pass `html_template` with `{{data.<name>.…}}` placeholders, every `<name>` MUST exist in `sources[]` or in a transform attached later. (2) Default `visibility` is `workspace`, which means the public URL returns 404 to anyone not signed in. Pass `visibility: \"public\"` for a shareable link or `\"signed\"` for share-token only. (3) After create, the page only auto-refreshes when at least one viewer has loaded it recently — open the `outerUrl` to confirm the first render. (4) Interactive pages work: `<script>` blocks and `onclick=\"…\"` handlers in `html_template` are compiled into a CSP-pinned bundle served with the page. Third-party/CDN `<script src>` is not allowed — inline the code. (5) If you author `html_template` or `css` BY HAND, call `art_toolbox_design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature.",
+   "description": "Create a persistent hosted artifact (dashboard, news feed, RSS reader, table). Returns `{ embedUrl, outerUrl, appUrl, shareUrl, visibility, warnings }`. `shareUrl` is the link to hand the user: `outerUrl` for `public`, in-app `appUrl` for `workspace` / `private` / `signed`. Signed external sharing requires a share-link token; never hand out a bare signed outerUrl. RECOMMENDED FLOW (toolbox-first — no hand-authored HTML): (a) `artifacts_toolbox__search` / `artifacts_toolbox__describe` to pick collector + widget + export tool ids; (b) call this with `sources: [{ name, kind: \"toolbox\", tool_id, config }]` and leave `html_template` empty; (c) after create, call `add_artifact_transform` / `add_artifact_widget` / `add_artifact_export` to fill in the page — widgets without a template render via the default CSS grid; (d) call `artifacts_toolbox__validate` BEFORE add_* calls to fail fast on bad wiring. IMPORTANT: (1) If you DO pass `html_template` with `{{data.<name>.…}}` placeholders, every `<name>` MUST exist in `sources[]` or in a transform attached later. (2) Default `visibility` is `workspace`, which means the public URL returns 404 to anyone not signed in. Pass `visibility: \"public\"` for a shareable link or `\"signed\"` for share-token only. (3) After create, the page only auto-refreshes when at least one viewer has loaded it recently — open the `outerUrl` to confirm the first render. (4) Interactive pages work: `<script>` blocks and `onclick=\"…\"` handlers in `html_template` are compiled into a CSP-pinned bundle served with the page. Third-party/CDN `<script src>` is not allowed — inline the code. (5) If you author `html_template` or `css` BY HAND, call `artifacts_toolbox__design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -6084,7 +6084,7 @@
      },
      "sources": {
       "type": "array",
-      "description": "Initial data sources. PREFERRED: pass `{ name, kind: \"toolbox\", tool_id: \"<art_collect_*>\", config: <params>, refresh_seconds? }` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. DEPRECATED inline kinds (kept for back-compat, do not author new artifacts with these): `http` / `rss` / `tool` / `mcp` / `skill_query` with config matching the legacy shape — see docs/ARTIFACTS.md. Example: `[{ \"name\": \"feed\", \"kind\": \"toolbox\", \"tool_id\": \"art_collect_rss\", \"config\": { \"url\": \"https://hnrss.org/frontpage\" } }]`. For widgets (table/list/charts/diagrams) and exports (csv/json/markdown), attach AFTER create with `add_artifact_widget` / `add_artifact_export` so you do not have to author HTML by hand.",
+      "description": "Initial data sources. PREFERRED: pass `{ name, kind: \"toolbox\", tool_id: \"<art_collect_*>\", config: <params>, refresh_seconds? }` — discover ids via `artifacts_toolbox__list({ family: \"collect\" })` / `artifacts_toolbox__search` / `artifacts_toolbox__describe`. DEPRECATED inline kinds (kept for back-compat, do not author new artifacts with these): `http` / `rss` / `tool` / `mcp` / `skill_query` with config matching the legacy shape — see docs/ARTIFACTS.md. Example: `[{ \"name\": \"feed\", \"kind\": \"toolbox\", \"tool_id\": \"art_collect_rss\", \"config\": { \"url\": \"https://hnrss.org/frontpage\" } }]`. For widgets (table/list/charts/diagrams) and exports (csv/json/markdown), attach AFTER create with `add_artifact_widget` / `add_artifact_export` so you do not have to author HTML by hand.",
       "items": {
        "type": "object"
       }
@@ -6149,7 +6149,7 @@
   },
   {
    "name": "artifacts__add_artifact_data_source",
-   "description": "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
+   "description": "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `artifacts_toolbox__list({ family: \"collect\" })` / `artifacts_toolbox__search` / `artifacts_toolbox__describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -6175,11 +6175,11 @@
      },
      "tool_id": {
       "type": "string",
-      "description": "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `art_toolbox_list({ family: \"collect\" })`."
+      "description": "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `artifacts_toolbox__list({ family: \"collect\" })`."
      },
      "config": {
       "type": "object",
-      "description": "Source params. toolbox: whatever the collector takes — call `art_toolbox_describe({ id: tool_id })` for the parameter schema and a worked example. http: `{ url, method?, headers? }`. rss: `{ url }` (returns `items[]` with title/link/pubDate/summary). tool: `{ tool, params? }`. mcp: `{ server, tool, params? }`. skill_query: `{ skill, prompt }`."
+      "description": "Source params. toolbox: whatever the collector takes — call `artifacts_toolbox__describe({ id: tool_id })` for the parameter schema and a worked example. http: `{ url, method?, headers? }`. rss: `{ url }` (returns `items[]` with title/link/pubDate/summary). tool: `{ tool, params? }`. mcp: `{ server, tool, params? }`. skill_query: `{ skill, prompt }`."
      },
      "refresh_seconds": {
       "type": "number",
@@ -6253,7 +6253,7 @@
   },
   {
    "name": "artifacts__get_live_artifact",
-   "description": "Read the full pipeline spec of one artifact in the current workspace. Pass `slug` (preferred) or `id`. Returns the artifact metadata together with its current `sources`, `transforms`, `widgets`, `exports`, and the active version body (`html_template`, `css`). Use this BEFORE `art_toolbox_validate` when validating an existing artifact — feed the returned arrays back to the validator verbatim. Returns `{ error: \"not found\" }` when slug/id does not resolve in the workspace.",
+   "description": "Read the full pipeline spec of one artifact in the current workspace. Pass `slug` (preferred) or `id`. Returns the artifact metadata together with its current `sources`, `transforms`, `widgets`, `exports`, and the active version body (`html_template`, `css`). Use this BEFORE `artifacts_toolbox__validate` when validating an existing artifact — feed the returned arrays back to the validator verbatim. Returns `{ error: \"not found\" }` when slug/id does not resolve in the workspace.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -6291,7 +6291,7 @@
   },
   {
    "name": "artifacts__add_artifact_transform",
-   "description": "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use art_toolbox_search to find a transform id.",
+   "description": "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use artifacts_toolbox__search to find a transform id.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -6477,7 +6477,7 @@
   },
   {
    "name": "artifacts_toolbox__list",
-   "description": "List artifact-toolbox tools (collectors, transforms, widgets, exporters) as a compact one-line-per-tool index. Optional `family` filter. Pair with `art_toolbox_describe` to get parameters / examples once you have a candidate id.",
+   "description": "List artifact-toolbox tools (collectors, transforms, widgets, exporters) as a compact one-line-per-tool index. Optional `family` filter. Pair with `artifacts_toolbox__describe` to get parameters / examples once you have a candidate id.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -6522,7 +6522,7 @@
   },
   {
    "name": "artifacts_toolbox__describe",
-   "description": "Get the full manifest for one toolbox tool: parameter schema, return shape, worked examples, default permission tier, common gotchas. Call after `art_toolbox_search` narrows the candidate down to one.",
+   "description": "Get the full manifest for one toolbox tool: parameter schema, return shape, worked examples, default permission tier, common gotchas. Call after `artifacts_toolbox__search` narrows the candidate down to one.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -9022,7 +9022,7 @@
  ],
  "codemode": {
   "name": "codemode",
-  "description": "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Use this for single calls too. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n\n`code` is raw JavaScript (no markdown fence), run as the body of an async function in a sandbox with no network, filesystem, timers or modules — only these:\n- `await tools.<name>(args)` calls a registered tool, including tools whose schemas are omitted from the initial list, e.g. `tools.filesystem__read_file({ path })`. Resolves to the tool result; rejects with its error.\n- `ALL_TOOLS` lists script-callable tools only. Read-only status tools can run in scripts. Direct-only coordination tools (for example spawn_child or resume_pipeline) must be called outside codemode. The CLI bridge wrapper call_discovered_tool is not a script tool: call the discovered tools.<name>(args) directly inside scripts.\n- `ALL_TOOLS` is an array of objects `{name: string, description: string}`, NOT strings. Example: `ALL_TOOLS.filter(t => t.name.includes(\"calendar\")).map(t => t.name)`. `await searchTools(query)` returns the same shape; `await describeTool(name)` returns its TypeScript signature or undefined. Describe tools before guessing argument names.\n- `text(value)`, `console.log(...)` and `return value` produce the output.\n- `await showToolImage(toolResult)` shows the images from a tool result, e.g. `await showToolImage(await tools.vision__view_image({path}))`. Images are not shown unless selected this way; text output does not select images.\n- `store(key, value)` / `load(key)` keep small JSON values across codemode calls in this run.\nOptional first line: `// @options: {\"timeout_ms\": 60000, \"max_output_tokens\": 2000}`.\nSource limit: 256 KiB UTF-8. Text output defaults to 2000 estimated tokens (characters / 4), with an explicit maximum of 32000 before the worker's own result ceiling. Larger output is visibly truncated, including errors. `max_output_tokens: 0` suppresses successful text; errors retain a bounded diagnostic and selected images use the media channel. Time limit is at most 5 minutes; there are no timers, fetch, filesystem or imports in scripts.\nAwait every tool call. For parallel filtering, await Promise.all(items.map(async item => ...)) and filter the resolved values; Array.filter(async ...) does not wait. Promise.allSettled error reasons need `.message` to print usefully. A completed script does not prove domain success: inspect tool results for reported errors.\nTool calls are real and pass the normal permission checks; a failed script keeps the effects of the calls it already made.",
+  "description": "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Call a listed tool without it. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n\n`code` is raw JavaScript (no markdown fence), run as the body of an async function in a sandbox with no network, filesystem, timers or modules — only these:\n- `await tools.<name>(args)` calls a registered tool, including tools whose schemas are omitted from the initial list, e.g. `tools.filesystem__read_file({ path })`. Resolves to the tool result; rejects with its error.\n- `ALL_TOOLS` lists script-callable tools only. Read-only status tools can run in scripts. Direct-only coordination tools (for example spawn_child or resume_pipeline) must be called outside codemode. The CLI bridge wrapper call_discovered_tool is not a script tool: call the discovered tools.<name>(args) directly inside scripts.\n- `ALL_TOOLS` is an array of objects `{name: string, description: string}`, NOT strings. Example: `ALL_TOOLS.filter(t => t.name.includes(\"calendar\")).map(t => t.name)`. `await searchTools(query)` returns the same shape; `await describeTool(name)` returns its TypeScript signature or undefined. Describe tools before guessing argument names.\n- `text(value)`, `console.log(...)` and `return value` produce the output.\n- `await showToolImage(toolResult)` shows the images from a tool result, e.g. `await showToolImage(await tools.vision__view_image({path}))`. Images are not shown unless selected this way; text output does not select images.\n- `store(key, value)` / `load(key)` keep small JSON values across codemode calls in this run.\nOptional first line: `// @options: {\"timeout_ms\": 60000, \"max_output_tokens\": 2000}`.\nSource limit: 256 KiB UTF-8. Text output defaults to 2000 estimated tokens (characters / 4), with an explicit maximum of 32000 before the worker's own result ceiling. Larger output is visibly truncated, including errors. `max_output_tokens: 0` suppresses successful text; errors retain a bounded diagnostic and selected images use the media channel. Time limit is at most 5 minutes; there are no timers, fetch, filesystem or imports in scripts.\nAwait every tool call. For parallel filtering, await Promise.all(items.map(async item => ...)) and filter the resolved values; Array.filter(async ...) does not wait. Promise.allSettled error reasons need `.message` to print usefully. A completed script does not prove domain success: inspect tool results for reported errors.\nTool calls are real and pass the normal permission checks; a failed script keeps the effects of the calls it already made.",
   "parameters": {
    "type": "object",
    "properties": {

@@ -49,7 +49,7 @@ mod tests {
             spoken: false,
             closing: None,
             lite: false,
-            local: true,
+            cli: false,
             model: "m",
             context_window: None,
             session_context: &serde_json::json!({}),

@@ -41,9 +41,11 @@ pub mod shown_media;
 mod steering;
 pub mod swarm;
 pub mod text;
+mod tool_errors;
 pub mod tool_events;
 pub mod trajectories;
 pub mod turn_media;
+pub mod variants;
 pub mod work_plan;
 
 pub use compaction::{
@@ -72,3 +74,5 @@ pub use runner::{
     ToolSink, UsageSink,
 };
 pub use steering::{SendFirst, SentFiles, SteerFiles, SteerLabel, Steering, UnreadSteer};
+pub use tool_errors::ErrorClass;
+pub use variants::Variants;

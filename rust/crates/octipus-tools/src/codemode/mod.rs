@@ -56,7 +56,7 @@ const ABORTED: &str = "This operation was aborted";
 
 /// The tool description, static so it stays inside the cacheable prefix.
 pub const DESCRIPTION: &str = concat!(
-    "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Use this for single calls too. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n",
+    "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Call a listed tool without it. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n",
     "\n",
     "`code` is raw JavaScript (no markdown fence), run as the body of an async function in a sandbox with no network, filesystem, timers or modules — only these:\n",
     "- `await tools.<name>(args)` calls a registered tool, including tools whose schemas are omitted from the initial list, e.g. `tools.filesystem__read_file({ path })`. Resolves to the tool result; rejects with its error.\n",
@@ -317,6 +317,92 @@ struct Entry {
 /// the failure kind and error object.
 type Decoded = Result<(Option<String>, Vec<Value>), (&'static str, Value)>;
 
+/// One tool call of the script.
+struct Record {
+    name: String,
+    /// `cancelled` until it ends; `rejected`: its arguments never reached it.
+    status: &'static str,
+    /// What a completed read returned, for the report of a failed script.
+    result: Option<String>,
+}
+
+/// The longest read result a failed script's report repeats.
+const KEPT_RESULT_CHARS: usize = 4_000;
+
+impl Record {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            status: "cancelled",
+            result: None,
+        }
+    }
+
+    fn is_read(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "filesystem__read_file" | "filesystem__list_directory" | "filesystem__search_files"
+        )
+    }
+
+    fn keep(&mut self, payload: &str) {
+        if self.is_read() {
+            self.result = Some(truncate_middle(payload, KEPT_RESULT_CHARS));
+        }
+    }
+}
+
+/// What the calls of a failed script did, so the next one continues instead
+/// of starting over. Results of reads come along when the script printed
+/// nothing (`with_results`), within `budget` characters.
+fn completed_calls(records: &[Record], with_results: bool, budget: usize) -> String {
+    use std::fmt::Write as _;
+    if records.is_empty() {
+        return String::new();
+    }
+    let list = |want: &dyn Fn(&Record) -> bool| {
+        records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| want(r))
+            .map(|(i, r)| format!("#{} {}", i + 1, r.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut out = String::new();
+    let reads = list(&|r| r.status == "ok" && r.is_read());
+    if !reads.is_empty() {
+        let _ = write!(out, "\nCompleted reads: {reads}.");
+    }
+    let effects = list(&|r| r.status == "ok" && !r.is_read());
+    if !effects.is_empty() {
+        let _ = write!(
+            out,
+            "\nReturned without an error, so their effects stand: {effects}. A command among them may still have exited non-zero. Do not run them again; check the current state and continue from there."
+        );
+    }
+    // A call that failed or was cut off may have done a part of its work.
+    let unsure = list(&|r| matches!(r.status, "error" | "cancelled") && !r.is_read());
+    if !unsure.is_empty() {
+        let _ = write!(
+            out,
+            "\nFailed or cut off, possibly with a partial effect: {unsure}. Check before you repeat one."
+        );
+    }
+    if with_results {
+        let mut left = budget;
+        for (i, r) in records.iter().enumerate() {
+            let Some(result) = &r.result else { continue };
+            let text = truncate_middle(result, left.min(KEPT_RESULT_CHARS));
+            left = left.saturating_sub(utf16_len(&text));
+            if !text.is_empty() {
+                let _ = write!(out, "\nResult of #{} {}:\n{text}", i + 1, r.name);
+            }
+        }
+    }
+    out
+}
+
 /// How a script ended (`CodemodeResult`).
 enum End {
     Done(Result<(Option<String>, String), String>),
@@ -348,6 +434,8 @@ enum Finished {
 /// empty.
 pub struct Codemode {
     host: Arc<dyn CodemodeHost>,
+    /// A failed script says what it completed, and what its reads returned.
+    recovery: bool,
     /// key → JSON text.
     store: Mutex<Map<String, Value>>,
 }
@@ -363,8 +451,17 @@ impl Codemode {
     pub fn new(host: Arc<dyn CodemodeHost>) -> Self {
         Self {
             host,
+            recovery: false,
             store: Mutex::new(Map::new()),
         }
+    }
+
+    /// Report the completed calls of a failed script (the `recovery`
+    /// experiment).
+    #[must_use]
+    pub const fn with_recovery(mut self, on: bool) -> Self {
+        self.recovery = on;
+        self
     }
 
     /// The script's callable names (`namedEntries`): the worker's own
@@ -523,7 +620,7 @@ impl Codemode {
         tokio::pin!(deadline);
         let mut pending: FuturesUnordered<BoxFuture<'static, Finished>> = FuturesUnordered::new();
         // Tool calls of the script, in order: name and status.
-        let mut records: Vec<(String, &'static str)> = Vec::new();
+        let mut records: Vec<Record> = Vec::new();
         let mut in_flight: HashSet<i32> = HashSet::new();
         let mut output: Vec<Output> = Vec::new();
         let mut untrusted: Vec<String> = Vec::new();
@@ -547,11 +644,11 @@ impl Codemode {
                     Some(Event::Done(d)) => break End::Done(d),
                     Some(Event::Crash(m)) => break End::Failed { kind: "sandbox", message: m },
                     Some(Event::Call { id, tool: true, name, args }) => {
-                        records.push((name.clone(), "cancelled"));
+                        records.push(Record::new(&name));
                         let record = records.len() - 1;
                         let checked = check_tool_call(&entries, &by_name, &name, args.as_deref());
                         match checked {
-                            Err(m) => { records[record].1 = "error"; reply(id, Err(m)); }
+                            Err(m) => { records[record].status = "rejected"; reply(id, Err(m)); }
                             Ok((entry, input)) => {
                                 seq += 1;
                                 let e = &entries[entry];
@@ -621,10 +718,14 @@ impl Codemode {
                     Finished::Tool { id, record, outcome } => {
                         in_flight.remove(&id);
                         match settle_tool(outcome, &mut untrusted, &mut fatal, &mut available_media) {
-                            Some(Ok(payload)) => { records[record].1 = "ok"; reply(id, Ok(Some(payload))); }
-                            Some(Err(m)) => { records[record].1 = "error"; reply(id, Err(m)); }
+                            Some(Ok(payload)) => {
+                                records[record].status = "ok";
+                                if self.recovery { records[record].keep(&payload); }
+                                reply(id, Ok(Some(payload)));
+                            }
+                            Some(Err(m)) => { records[record].status = "error"; reply(id, Err(m)); }
                             // A throw: the script ends now, the error propagates.
-                            None => { records[record].1 = "error"; break End::Failed { kind: "aborted", message: ABORTED.into() }; }
+                            None => { records[record].status = "error"; break End::Failed { kind: "aborted", message: ABORTED.into() }; }
                         }
                     }
                 },
@@ -641,8 +742,20 @@ impl Codemode {
         // Calls still running are not cancelled (an approval wait, a slow
         // tool): wait for them, so a failure is never reported while they go on.
         while let Some(done) = pending.next().await {
-            if let Finished::Tool { outcome, .. } = done {
-                let _ = settle_tool(outcome, &mut untrusted, &mut fatal, &mut available_media);
+            if let Finished::Tool {
+                outcome, record, ..
+            } = done
+            {
+                let late = settle_tool(outcome, &mut untrusted, &mut fatal, &mut available_media);
+                if self.recovery {
+                    match late {
+                        Some(Ok(payload)) => {
+                            records[record].status = "ok";
+                            records[record].keep(&payload);
+                        }
+                        _ => records[record].status = "error",
+                    }
+                }
             }
         }
         let _ = tokio::task::spawn_blocking(move || vm_thread.join()).await;
@@ -668,7 +781,7 @@ impl Codemode {
         source: &source::Source,
         end: End,
         output: &[Output],
-        records: &[(String, &'static str)],
+        records: &[Record],
         untrusted: &[String],
         late_calls: usize,
         shown_media: &[Value],
@@ -731,7 +844,10 @@ impl Codemode {
         tracing::info!(
             ok = outcome.is_ok(),
             calls,
-            failed_calls = records.iter().filter(|r| r.1 == "error").count(),
+            failed_calls = records
+                .iter()
+                .filter(|r| matches!(r.status, "error" | "rejected"))
+                .count(),
             ms,
             output_chars = utf16_len(&text),
             "codemode script finished"
@@ -760,7 +876,8 @@ impl Codemode {
                 }
                 // No timing here: the executor blocks a tool after the same
                 // error three times running.
-                let late = if late_calls > 0 {
+                // With recovery the report names how each of them ended.
+                let late = if late_calls > 0 && !self.recovery {
                     format!(
                         "\n{late_calls} tool call{} still running when the script stopped and finished afterwards: their effects stand.",
                         if late_calls == 1 { " was" } else { "s were" }
@@ -774,6 +891,12 @@ impl Codemode {
                     format!("\nOutput before the failure:\n{text}")
                 };
                 let detail = truncate_middle(&format!("{error}{before}"), budget.max(1000));
+                let completed = if self.recovery {
+                    completed_calls(records, text.is_empty(), budget)
+                } else {
+                    String::new()
+                };
+                let detail = format!("{detail}{completed}");
                 let detail = if untrusted.is_empty() {
                     detail
                 } else {

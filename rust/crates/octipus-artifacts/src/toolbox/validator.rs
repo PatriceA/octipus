@@ -1,5 +1,5 @@
 //! `validatePipeline` (src/core/artifacts/toolbox/validator.ts): a dry run of
-//! an artifact's toolbox wiring, executing no tool. `art_toolbox_validate`'s
+//! an artifact's toolbox wiring, executing no tool. `artifacts_toolbox__validate`'s
 //! answer, `{ ok, errors, warnings }`.
 //!
 //! The spec is the agent's JSON as given, so JavaScript's reads apply: a
@@ -210,7 +210,7 @@ fn resolve_tool(
     let Some((fam, specs)) = tool_of(id) else {
         let message = if want == "collect" {
             format!(
-                "unknown toolbox tool \"{shown}\" — call art_toolbox_search to discover available collectors"
+                "unknown toolbox tool \"{shown}\" — call artifacts_toolbox__search to discover available collectors"
             )
         } else {
             format!("unknown toolbox tool \"{shown}\"")
@@ -278,7 +278,7 @@ pub fn validate_pipeline(spec: &Value) -> Result<Value, String> {
             &base,
             read(source, "toolId")?,
             "collect",
-            "source.toolId is required (use `art_toolbox_search` to find one)",
+            "source.toolId is required (use `artifacts_toolbox__search` to find one)",
         )?
         else {
             continue;

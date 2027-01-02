@@ -220,6 +220,9 @@ pub fn usage_metadata(ctx: &UsageContext, call: &ModelCall) -> serde_json::Map<S
     m.insert("provider".into(), json!(ctx.provider));
     m.insert("actualModel".into(), json!(call.model));
     m.insert("requestId".into(), json!(call.request_id));
+    if let Some(upstream) = &call.usage.served_by {
+        m.insert("servedBy".into(), json!(upstream));
+    }
     m.insert("reasoningTokens".into(), json!(call.usage.reasoning_tokens));
     // A completed loop call; only an aborted stream is incomplete.
     m.insert("incomplete".into(), json!(false));

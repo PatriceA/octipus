@@ -59,3 +59,41 @@ fn quiet_turn_has_only_the_date_stamp() {
         build_pre_hook_volatile_parts(now, "", &[]).concat()
     );
 }
+
+/// Every `group__tool` a prompt names must be a registered tool: a wrong name
+/// costs the agent a failed call and a retry.
+#[test]
+fn prompts_name_registered_tools_only() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+    let swarm = read(&root.join("src/service/swarm_tools.json"));
+    let registry = read(&root.join("../octipus-api/src/routes/tool_registry.json"))
+        + &read(&root.join("src/service/root_tools.json"))
+        + &swarm;
+    let mut texts = vec![("swarm_tools.json".to_owned(), swarm)];
+    let mut dirs = vec![root.join("prompts")];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                texts.push((path.display().to_string(), read(&path)));
+            }
+        }
+    }
+    let mut unknown = Vec::new();
+    for (file, text) in &texts {
+        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')) {
+            let named = word.split_once("__").is_some_and(|(group, tool)| {
+                !group.is_empty() && tool.starts_with(|c: char| c.is_ascii_lowercase())
+            });
+            if (named && !registry.contains(&format!("\"name\": \"{word}\"")))
+                || word.starts_with("art_toolbox_")
+            {
+                unknown.push(format!("{file}: {word}"));
+            }
+        }
+    }
+    assert!(unknown.is_empty(), "{unknown:#?}");
+}

@@ -41,7 +41,7 @@ Skip filesystem warmup when the task is concrete (e.g. user gives a path / funct
 
 ## PERMISSION DENIALS
 
-When the user denies a tool action, STOP. Do NOT retry the same action through a different tool (no `shell mkdir` after `filesystem.create_directory` was denied; no `cat` after `read_file` was denied). Ask the user what they prefer instead.
+When the user denies a tool action, STOP. Do NOT retry the same action through a different tool (no `shell mkdir` after `filesystem__create_directory` was denied; no `cat` after `read_file` was denied). Ask the user what they prefer instead.
 
 ## HONESTY
 

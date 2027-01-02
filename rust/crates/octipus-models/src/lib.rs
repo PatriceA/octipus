@@ -45,7 +45,7 @@ mod wire;
 pub mod workspace;
 
 pub use args::{parse_tool_call_arguments, repair_truncated_json};
-pub use body::{CustomAuth, CustomEndpoint, OllamaOptions};
+pub use body::{CustomAuth, CustomEndpoint, OPENROUTER_ONLY_ENV, OllamaOptions, openrouter_only};
 pub use breaker::{
     BreakerConfig, BreakerRegistry, BreakerStatus, CircuitOpenError, CircuitState, Clock,
 };

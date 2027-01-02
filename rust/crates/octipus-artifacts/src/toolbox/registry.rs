@@ -1,6 +1,6 @@
 //! `ToolboxRegistry`'s read side (src/core/artifacts/toolbox/registry.ts):
-//! `list`, `search` and `describe`, which `art_toolbox_search`,
-//! `art_toolbox_describe` and the validator read.
+//! `list`, `search` and `describe`, which `artifacts_toolbox__search`,
+//! `artifacts_toolbox__describe` and the validator read.
 //!
 //! The metadata (descriptions, keywords, params, examples, tips) is
 //! `catalog.json`: every `describe(id)` of Node's registry, in its discovery

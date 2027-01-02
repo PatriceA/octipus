@@ -1923,7 +1923,7 @@
           },
           {
             "path": "sources[3].toolId",
-            "message": "unknown toolbox tool \"7\" — call art_toolbox_search to discover available collectors",
+            "message": "unknown toolbox tool \"7\" — call artifacts_toolbox__search to discover available collectors",
             "severity": "error"
           },
           {
@@ -1943,7 +1943,7 @@
           },
           {
             "path": "sources[5].toolId",
-            "message": "source.toolId is required (use `art_toolbox_search` to find one)",
+            "message": "source.toolId is required (use `artifacts_toolbox__search` to find one)",
             "severity": "error"
           },
           {
@@ -1953,7 +1953,7 @@
           },
           {
             "path": "sources[6].toolId",
-            "message": "source.toolId is required (use `art_toolbox_search` to find one)",
+            "message": "source.toolId is required (use `artifacts_toolbox__search` to find one)",
             "severity": "error"
           },
           {

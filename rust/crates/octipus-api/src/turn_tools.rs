@@ -1375,6 +1375,17 @@ pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor,
     executor_with_mode(state, turn, false, false).await
 }
 
+/// Whether the turn may change no file, for as long as it lasts: `/plan` takes
+/// effect on the next one. A pipeline stage runs an approved plan, whatever
+/// the conversation does meanwhile.
+async fn planning(db: &PgPool, turn: &Turn) -> Result<bool, String> {
+    if matches!(&turn.agent, AgentRef::Fixed(id) if stage_metadata(id).contains_key("pipelineId")) {
+        return Ok(false);
+    }
+    crate::swarm_ext::plan_mode(db, &turn.session_id).await
+}
+
+#[allow(clippy::too_many_lines)] // One closure: routing a name and running it.
 pub(crate) async fn executor_with_mode(
     state: &Arc<AppState>,
     turn: Turn,
@@ -1406,6 +1417,7 @@ pub(crate) async fn executor_with_mode(
             })
         }));
     }
+    let planning = planning(&native.db, &turn).await?;
     let caps = crate::routes::topics::media_capabilities(&native.db).await;
     let standalone = crate::root_tools::standalone_web_tools(&native.db, &turn.role, &caps).await;
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
@@ -1486,6 +1498,13 @@ pub(crate) async fn executor_with_mode(
             if let Some(id) = &tool_id {
                 tracing::Span::current()
                     .record("octipus.tool.id", octipus_core::telemetry::short(id));
+                // Every way to a tool ends here: its own call, a script's
+                // and a near-miss name.
+                if planning && octipus_agent::swarm::FILE_CHANGE_TOOLS.contains(&id.as_str()) {
+                    return Err(format!(
+                        "{id} is unavailable in plan mode: explore and propose, change nothing."
+                    ));
+                }
             }
             tools.call(group.as_ref(), &handler, args).await
         }))

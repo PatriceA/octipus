@@ -225,19 +225,6 @@ pub(crate) fn is_small(row: &ModelConfigRow, s: &AgentSettings) -> bool {
     derive_param_count(&row.model_id, &row.metadata).is_some_and(|p| p < s.small_max_params)
 }
 
-/// Whether the model runs on the user's own machine or network, where reading
-/// a prompt costs seconds: Ollama or an OpenAI-compatible server (llama.cpp,
-/// vLLM, LM Studio) at a private address. Only picks the tool list; what may
-/// stay local is `resolveDataPolicy`'s question.
-pub(crate) fn on_own_hardware(row: &ModelConfigRow) -> bool {
-    let private = |url: &str| crate::routes::voice::speech::is_private_endpoint(url);
-    match row.provider.as_str() {
-        "ollama" => row.endpoint.as_deref().is_none_or(private),
-        "custom-openai" => row.endpoint.as_deref().is_some_and(private),
-        _ => false,
-    }
-}
-
 /// `usableContextWindow`.
 pub(crate) fn usable_window(row: &ModelConfigRow, fallback: usize) -> usize {
     if row.context_window >= MIN_USABLE_CONTEXT_WINDOW {
@@ -1671,7 +1658,7 @@ async fn root_setup(
             model_from_workspace: row.from_workspace,
             provider: row.provider.clone(),
             lite,
-            local: on_own_hardware(&row),
+            cli: row.provider == "cli",
             context_window: u64::try_from(window).ok(),
         },
         workspace_root: folder.root.into(),
@@ -2733,27 +2720,6 @@ mod tests {
             is_default: true,
             metadata,
             from_workspace: false,
-        }
-    }
-
-    #[test]
-    fn a_model_at_a_private_address_runs_on_own_hardware() {
-        for (provider, endpoint, own) in [
-            ("custom-openai", Some("http://127.0.0.1:8081/v1"), true),
-            ("custom-openai", Some("http://192.168.1.20:8080"), true),
-            (
-                "custom-openai",
-                Some("https://api.groq.com/openai/v1"),
-                false,
-            ),
-            ("custom-openai", None, false),
-            ("ollama", None, true),
-            ("ollama", Some("https://ollama.example.com"), false),
-            ("openai", Some("http://localhost:1"), false),
-        ] {
-            let mut r = row(provider, "qwen4-35b", json!({}));
-            r.endpoint = endpoint.map(str::to_owned);
-            assert_eq!(on_own_hardware(&r), own, "{provider} {endpoint:?}");
         }
     }
 

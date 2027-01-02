@@ -1830,6 +1830,7 @@ impl<F: RootAgentFactory> AgentService<F> {
             {
                 rec.admit(host).await;
             }
+            rec.set_prompt_tier(built.lite);
             if let Some((turn_log, log)) = rec.start_root(RunInfo {
                 agent_id: agent_id.clone(),
                 parent_agent_id: None,
