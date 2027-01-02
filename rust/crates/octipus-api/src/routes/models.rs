@@ -171,6 +171,16 @@ pub(crate) async fn presets(Extension(p): Extension<Principal>) -> Reply {
     signed_out(&p).unwrap_or_else(|| Reply::ok(json!({ "presets": *PRESETS })))
 }
 
+/// The local engine wizard only accepts a numeric port on this server.
+/// Never forward credentials, redirects, proxy settings or arbitrary paths.
+fn engine_port(endpoint: &str) -> Option<u16> {
+    let port = endpoint
+        .strip_prefix("http://127.0.0.1:")?
+        .parse::<u16>()
+        .ok()?;
+    (port >= 1024 && endpoint == format!("http://127.0.0.1:{port}")).then_some(port)
+}
+
 /// `normalizeEndpoint`.
 fn normalize(endpoint: &str) -> &str {
     js::trim(endpoint).trim_end_matches('/')
@@ -209,7 +219,20 @@ pub(crate) async fn discover(
         Some(_) => return Err(invalid()),
     };
     let url = format!("{}/models", normalize(endpoint));
-    let http = reqwest::Client::new();
+    let http = if normalize(endpoint)
+        .strip_suffix("/v1")
+        .and_then(engine_port)
+        .is_some()
+    {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .map_err(|e| Failure::internal(e.to_string()))?
+    } else {
+        reqwest::Client::new()
+    };
     let list = async {
         let mut req = http.get(&url).timeout(Duration::from_secs(5));
         if let Some(k) = api_key.filter(|k| !k.is_empty()) {

@@ -123,7 +123,47 @@ on the way in.
 - Embeddings — no custom flavor implements `embed()`
 - Batch / parallel mode (proxy-specific feature)
 
-## Local-runtime presets (one-click self-hosted models)
+## Choose a local model
+
+On **Models → Local models**, choose an engine and select **Scan hardware**.
+Octipus checks the machine running the Rust server. A browser on a laptop
+connected to another computer sees the other computer’s hardware. In a
+container, only devices available inside it are visible.
+
+| Engine | What the scan compares | Next step |
+| --- | --- | --- |
+| Ollama | Ollama library tags, with a registry size check and offline size estimates | Review the affected topics before confirming **Install**. This changes their primary model. |
+| llama.cpp | Q4_K_M GGUF models that can run on a GPU or use system RAM | Expand **Run with llama.cpp** and copy the command into a terminal on the server. |
+| vLLM | BF16 models for one GPU | Check that your GPU supports BF16 and your engine version supports the model. Expand **Run with vLLM** for the command. |
+
+Use **Task** to narrow the results. **Compare all** includes models above
+the estimated budget. The scanner uses available memory where reported,
+leaves room for runtime overhead and assumes short conversations. It uses
+the largest individual GPU budget. Check that the engine uses that device.
+Longer contexts, other running models and concurrent work can change what
+fits. A fit estimate does not verify driver support, speed or tool calling.
+
+The llama.cpp and vLLM commands assume the engine is already installed
+and download weights from Hugging Face when you run them. The scan itself
+uses a bundled shortlist for both engines. You can connect other models too.
+
+1. Choose **Connect a running model** under the corresponding engine. Use
+   port 8080 for llama.cpp or 8000 for vLLM unless you changed the port.
+2. Select **Find models** or enter the ID the server exposes. The lookup
+   sends no credentials. For an authenticated engine, enter the ID and
+   select the shared **Custom Provider** key saved on **Secrets**.
+3. Confirm local processing only for a trusted server that keeps requests
+   on this machine. Choose **Test and add**. Octipus sends a short chat
+   request before registering the model for the installation.
+4. The quick setup uses a 4096-token context and 1024-token output limit.
+   Edit the model if your engine runs with different limits, then choose
+   it in **Topic assignments**.
+
+The quick setup connects to 127.0.0.1 from the Octipus server. For another
+computer, a separate container or a different key reference, use **Add Model**
+and the manual settings below.
+
+## Local-runtime presets
 
 Local OpenAI-compatible model servers (LM Studio, llama.cpp, vLLM, SGLang, TGI,
 Ollama's `/v1`) all speak the same wire format as the `custom-openai` provider,
@@ -138,7 +178,7 @@ autodiscovery.
 | GET | `/api/models/presets` | any user | List the known local-runtime presets. |
 | POST | `/api/models/discover` | admin | `{ endpoint, apiKey? }` → `{ models: string[], healthy: boolean }` — lists the endpoint's `/models` and probes health. |
 
-### Flow (setup wizard / models UI)
+### Using presets through the API
 
 1. `GET /api/models/presets` → user picks a runtime (e.g. **LM Studio →
    `http://localhost:1234/v1`**).
@@ -210,14 +250,14 @@ Models page → **Add model** → **Manual / Direct**:
 |-------|-------|
 | Provider | **Custom (OpenAI-compatible)** |
 | Endpoint URL | `http://localhost:8080/v1` (or without `/v1`). From Docker: `http://host.docker.internal:8080/v1`. Another machine: its LAN address, e.g. `http://192.168.1.20:8080/v1`. |
-| Model ID | Press **Fetch models** and pick it, or type the name `/v1/models` lists. |
+| Model ID | Enter the ID reported by `/v1/models`. Generic discovery blocks private addresses. |
 | API Key Reference | Leave blank without `--api-key`. With one, save the key under Settings → Secrets and enter that name here (or `env:VAR_NAME`). |
 | Context window | The `-c` you started it with. |
 | Tools | On (needs `--jinja`). |
 | Reads images | On only for a vision model started with its projector. |
 | **Runs on this machine / network** | On, so protection levels 3–4 may use it. Offered only for a localhost, private-address or `.local`/`.lan`/`.internal` endpoint. |
 
-Press **Test**, then **Add**.
+For a keyless engine on the same server, use the quick setup above. For an authenticated endpoint, press **Test**, then **Add**.
 
 ### 4. Use it
 
