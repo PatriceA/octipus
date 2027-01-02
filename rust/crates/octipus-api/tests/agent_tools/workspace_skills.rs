@@ -666,6 +666,7 @@ async fn a_learned_skill_is_proposed_for_its_workspace() {
     let fake = Fake::start(vec![
         json!({"when": "DISTILL-MARK", "content": skill.to_string()}),
         json!({"when": "DISTILL-MARK", "content": skill.to_string()}),
+        json!({"when": "BROKEN-MARK", "status": 400}),
         json!({"when": "INCOMING", "content": merged.to_string()}),
     ])
     .await;
@@ -702,6 +703,21 @@ async fn a_learned_skill_is_proposed_for_its_workspace() {
             .await
             .unwrap();
     assert_eq!(placed, [Some(WS_A.to_owned()), Some(WS_B.to_owned())]);
+    // A model that fails is a known outcome: an uncertain one would make the
+    // next call wait for a person.
+    let run = executor(&state, turn()).await.unwrap();
+    let args = json!({"source": "text", "content": "BROKEN-MARK"});
+    let told = run("skill-distill__distill_skill", args)
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(told.contains("model_error"), "{told}");
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM tool_actions WHERE status <> 'completed'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(open, 0);
     // The same in one workspace is still one.
     exec(&pool, "DELETE FROM skill_proposals").await;
     exec(

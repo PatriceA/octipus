@@ -10,6 +10,7 @@ labels reflect blast radius, not contract guarantees.
 ### Smaller models
 
 - OpenRouter models without `temperature` support no longer fail with a 404 on tool and JSON requests, which stopped skill distillation and merging.
+- A failed distillation model call returns an error at once. Before, the next action waited for a recovery approval.
 
 ### Companion
 

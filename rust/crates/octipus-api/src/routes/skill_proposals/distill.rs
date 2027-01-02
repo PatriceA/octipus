@@ -557,7 +557,14 @@ pub(crate) async fn distill_to_proposal(
         Call::Unusable(why) | Call::Refused(why) => {
             return Ok(json!({ "error": why, "code": "model_unavailable" }));
         }
-        Call::ModelError => return Err(Failure::internal("The distillation model call failed")),
+        // A result, not an error: nothing was written, so the outcome is
+        // known and the recovery journal has nothing to ask the person.
+        Call::ModelError => {
+            return Ok(json!({
+                "error": "The background model did not answer — no proposal filed. Try again, or check the model bound to the background lane on the Topics page.",
+                "code": "model_error",
+            }));
+        }
         Call::Reply(c, f) => (c, f),
     };
     match interpret(&content, &finish) {
