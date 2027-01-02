@@ -393,3 +393,29 @@ test('local engines show their own recommendations and register the tested model
   await expect(panel.getByText(/Added served-model/)).toBeVisible();
   expect(calls).toEqual(['test', 'add']);
 });
+
+test('mixed host distinguishes shared graphics memory from a discrete card', async ({ authenticatedPage: page }) => {
+  await page.route('**/api/models/recommend?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const selectedGpu = params.get('gpu') || 'apu';
+    const unified = selectedGpu === 'apu';
+    return json(route, 200, { hardware: {
+      selectedGpu, unified, platform: 'linux', cpu: { arch: 'x64', cores: 8 }, ramMB: 81920,
+      gpus: [
+        { id: 'apu', name: 'Integrated', vendor: 'amd', vramMB: 16384, sharedMemoryMB: 39936, unifiedMemory: true },
+        { id: 'card', name: 'Discrete', vendor: 'amd', vramMB: 32768, sharedMemoryMB: 39936 },
+      ],
+    }, scored: [] });
+  });
+  await page.goto('/models');
+  const panel = page.getByRole('region', { name: 'Local models' });
+  await panel.getByText('Scan hardware').click();
+  await expect(panel.getByText(/16.0 GiB reserved for graphics/)).toContainText('39.0 GiB');
+  await expect(panel.getByText(/Ollama can use the shared pool/)).toBeVisible();
+  await panel.getByRole('combobox', { name: /Estimate for/ }).selectOption('card');
+  await expect(panel.getByText('32.0 GiB VRAM')).toBeVisible();
+  await expect(panel.getByText(/shared pool/)).toHaveCount(0);
+  await panel.getByLabel('Local engine').selectOption('llama.cpp');
+  await panel.getByText('Scan hardware').click();
+  await expect(panel.getByText(/offload settings/)).toBeVisible();
+});

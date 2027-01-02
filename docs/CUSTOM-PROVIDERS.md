@@ -139,7 +139,11 @@ container, only devices available inside it are visible.
 Use **Task** to narrow the results. **Compare all** includes models above
 the estimated budget. The scanner uses available memory where reported,
 leaves room for runtime overhead and assumes short conversations. It uses
-the largest individual GPU budget. Check that the engine uses that device.
+the largest individual GPU budget by default. On mixed hosts, select
+the GPU the engine actually uses. Changing the estimate does not change
+where the engine runs. Ollama can use the shared pool on a detected AMD
+APU. For llama.cpp the estimate starts with the graphics reservation,
+since offloading depends on the backend and its settings.
 Longer contexts, other running models and concurrent work can change what
 fits. A fit estimate does not verify driver support, speed or tool calling.
 

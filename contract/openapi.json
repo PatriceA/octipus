@@ -34433,6 +34433,12 @@
         "parameters": [
           {
             "in": "query",
+            "name": "gpu",
+            "required": false,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "query",
             "name": "engine",
             "required": false,
             "schema": {

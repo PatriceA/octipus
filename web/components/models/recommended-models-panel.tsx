@@ -8,6 +8,10 @@ import { useGateway, useGatewayMessages } from '@/lib/gateway-context';
 
 // API response shapes for the hwfit recommender (mirrors src/capabilities/hwfit).
 interface DetectedGpu {
+  id: string;
+  unifiedMemory?: boolean;
+  sharedMemoryMB?: number;
+  budgetMB?: number;
   vendor: string;
   name: string;
   vramMB: number;
@@ -20,6 +24,7 @@ interface HardwareProfile {
   availableRamMB?: number | null;
 
   unified?: boolean;
+  selectedGpu?: string;
   cpu: { cores: number; arch: string };
   platform: string;
   source: string[];
@@ -112,7 +117,7 @@ export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModels
     if (job) jobHandlersRef.current.get(job.modelId)?.(job);
   });
 
-  const scan = async () => {
+  const scan = async (gpu?: string) => {
     setScanning(true);
     setHardware(null);
     setScored([]);
@@ -120,7 +125,7 @@ export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModels
     setTopic('');
     setError('');
     try {
-      const res = await api.post<RecommendResponse>(`/models/recommend?engine=${engine}`);
+      const res = await api.post<RecommendResponse>(`/models/recommend?engine=${engine}${gpu ? `&gpu=${encodeURIComponent(gpu)}` : ''}`);
       if (res.error) {
         setError(res.error);
         return;
@@ -203,6 +208,7 @@ export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModels
   const filtered = scored.filter(row => !topic || row.entry.topics.includes(topic));
   const picks = filtered.filter(row => row.recommended && row.fitTier !== 'too-big');
   const visible = showAll ? filtered : picks;
+  const selected = hardware?.gpus.find(gpu => gpu.id === hardware.selectedGpu);
   const hasGpu = hardware && hardware.gpus.length > 0 && !hardware.unified;
   const topics = [...new Set(scored.flatMap(row => row.entry.topics))].sort();
   const running = Object.values(jobs).some(job => ['pulling', 'registering'].includes(job.status));
@@ -220,7 +226,7 @@ export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModels
             }}>
             {Object.entries(engines).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
-          <button onClick={scan} disabled={scanning || running}
+          <button onClick={() => scan(hardware?.selectedGpu)} disabled={scanning || running}
             className="px-4 py-2 text-sm font-medium bg-primary text-on-primary rounded-full disabled:opacity-50">
             {scanning ? 'Scanning…' : hardware ? 'Re-scan' : 'Scan hardware'}
           </button>
@@ -234,15 +240,37 @@ export function RecommendedModelsPanel({ onInstalled, onAdd }: RecommendedModels
       {error && <p role="alert" className="text-error text-sm">{error}</p>}
       {hardware && <>
         <div className="flex flex-wrap gap-2 justify-between text-sm">
-          <span>{hardware.platform} · {hardware.cpu.arch} · {hardware.cpu.cores} CPU threads · {hardware.ramMB ? fmtGB(hardware.ramMB) + ' RAM' : 'RAM unknown'}
+          <span>{hardware.platform} · {hardware.cpu.arch} · {hardware.cpu.cores} CPU threads · {hardware.ramMB ? fmtGB(hardware.ramMB) + ' OS-visible RAM' : 'RAM unknown'}
             {hardware.availableRamMB != null && ` (${fmtGB(hardware.availableRamMB)} available)`}</span>
           <button aria-expanded={!collapsed} className="text-primary underline" onClick={() => setCollapsed(!collapsed)}>
             {collapsed ? 'Show results' : 'Hide results'}
           </button>
         </div>
         {!collapsed && <div className="space-y-3 text-sm">
-          <p>{hardware.gpus.length ? hardware.gpus.map(g => `${g.name} · ${fmtGB(g.vramMB)} ${hardware.unified ? 'shared budget' : 'VRAM'}${g.freeMB != null ? ' (' + fmtGB(g.freeMB) + ' free)' : ''}`).join(' / ') : 'No GPU visible to Octipus. Check device access if you expected one.'}
-</p>
+          {hardware.gpus.length > 1 && <label className="block">
+            Estimate for
+            <select className="my-1 block max-w-full bg-surface-container-high p-2 rounded-lg"
+              value={hardware.selectedGpu} disabled={scanning || running}
+              onChange={event => void scan(event.target.value)}>
+              {hardware.gpus.map(g => <option key={g.id} value={g.id}>
+                {g.name} · {g.unifiedMemory ? 'unified' : 'separate VRAM'}
+              </option>)}
+            </select>
+            <span className="text-on-surface-variant">Changing this estimate doesn’t switch the engine’s GPU.</span>
+          </label>}
+          {!hardware.gpus.length && <p>No GPU visible to Octipus. Check device access if you expected one.</p>}
+          {selected && <div className="space-y-1">
+            <p className="font-medium">{selected.name} · {selected.unifiedMemory ? 'Unified memory' : 'Separate graphics memory'}</p>
+            <p>{fmtGB(selected.vramMB)} {selected.vendor === 'apple' ? 'shared GPU allowance' : selected.unifiedMemory ? 'reserved for graphics' : 'VRAM'}
+              {selected.freeMB != null && ` (${fmtGB(selected.freeMB)} free)`}
+              {selected.unifiedMemory && !!selected.sharedMemoryMB && ` · up to ${fmtGB(selected.sharedMemoryMB)} of system RAM accessible to the GPU`}
+            </p>
+            {selected.unifiedMemory && selected.vendor !== 'apple' && engine === 'ollama' &&
+              <p>Ollama can use the shared pool beyond the graphics reservation. Crossing the reservation alone doesn’t imply slower memory.</p>}
+            {selected.unifiedMemory && selected.vendor !== 'apple' && engine === 'llama.cpp' &&
+              <p>Estimates use the graphics reservation. Larger models may use system RAM depending on the backend and offload settings.</p>}
+            {!!selected.budgetMB && <p>Estimated GPU budget for {engines[engine]} · {fmtGB(selected.budgetMB)}</p>}
+          </div>}
           <p className="text-on-surface-variant">Estimates include room for short conversations. Longer context and parallel requests need more memory.
             {engine === 'vllm' && ' Assumes one dedicated GPU and BF16 weights. The sample command reserves 85% of GPU memory. Check GPU support and free space before starting.'}</p>
           <div className="flex justify-between gap-2 flex-wrap">
@@ -284,7 +312,7 @@ function ModelRow({ row, engine, job, onInstall }: {
           {recommended && !tooBig && <span className="ml-2 text-xs text-primary">Top pick</span>}
           <p className="text-xs text-on-surface-variant mt-1">
             {entry.topics.join(' · ')} · {entry.quant} · about {fmtGB(entry.vramMB)} · {' '}
-            {tooBig ? 'Above budget' : fitTier === 'overspill' ? 'Tight fit · may be slow' : 'Fits estimated budget'}
+            {tooBig ? 'Above budget' : fitTier === 'overspill' ? 'May need system RAM' : 'Fits estimated budget'}
           </p>
         </div>
         {engine === 'ollama' && !tooBig && (job?.status === 'done'

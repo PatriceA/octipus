@@ -54,7 +54,6 @@ struct Hardware {
     ram: u64,
     available: Option<u64>,
     free_vram: Option<u64>,
-    shared: u64,
     unified: bool,
     sources: Vec<&'static str>,
 }
@@ -128,9 +127,51 @@ async fn sysfs() -> Vec<Value> {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("{} GPU ({name})", vendor.to_uppercase()));
-        gpus.push(json!({"vendor":vendor,"name":label,"vramMB":total/1_048_576,"freeMB":free,"sharedMemoryMB":shared}));
+        let chip = read("device")
+            .await
+            .ok()
+            .and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok());
+        let gtt_free = read("mem_info_gtt_used")
+            .await
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|n| shared.saturating_sub(n / 1_048_576));
+        gpus.push(
+            json!({"id":name,"chip":chip,"vendor":vendor,"name":label,"vramMB":total/1_048_576,
+            "freeMB":free,"sharedMemoryMB":shared,"freeSharedMB":gtt_free}),
+        );
     }
     gpus
+}
+
+// GTT is also present on discrete cards. Require an explicit APU flag
+// from the matching ROCm GPU agent before counting it as unified memory.
+fn mark_apus(cards: &mut [Value], text: &str) {
+    for agent in text.split("\nAgent ") {
+        let field = |key| {
+            agent.lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                (name.trim() == key).then(|| value.trim())
+            })
+        };
+        if field("Device Type") != Some("GPU") || field("Memory Properties") != Some("APU") {
+            continue;
+        }
+        let Some(chip) =
+            field("Chip ID").and_then(|s| s.split('(').next()?.trim().parse::<u64>().ok())
+        else {
+            continue;
+        };
+        for card in cards
+            .iter_mut()
+            .filter(|g| g["vendor"] == "amd" && g["chip"] == chip)
+        {
+            card["unifiedMemory"] = json!(true);
+            if let Some(name) = field("Marketing Name").filter(|s| !s.is_empty()) {
+                card["name"] = json!(name);
+            }
+        }
+    }
 }
 
 fn read_rocm(text: &str) -> Vec<Value> {
@@ -141,7 +182,7 @@ fn read_rocm(text: &str) -> Vec<Value> {
         let bytes = |key: &str| card[key].as_u64().or_else(|| card[key].as_str()?.parse::<u64>().ok());
         let total = bytes("VRAM Total Memory (B)")?;
         let free = bytes("VRAM Total Used Memory (B)").map(|n| total.saturating_sub(n)/1_048_576);
-        (total >= 1_048_576).then(|| json!({"vendor":"amd","name":format!("AMD GPU ({name})"), "vramMB":total/1_048_576,"freeMB":free}))
+        (total >= 1_048_576).then(|| json!({"id":name,"vendor":"amd","name":format!("AMD GPU ({name})"), "vramMB":total/1_048_576,"freeMB":free}))
     }).collect()
 }
 
@@ -199,7 +240,7 @@ async fn hardware() -> Hardware {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         hw.vram = hw.ram * 75 / 100;
         hw.unified = true;
-        hw.gpus.push(json!({"vendor": "apple", "name": "Apple Silicon (unified memory)", "vramMB": hw.vram, "unifiedMemory": true}));
+        hw.gpus.push(json!({"id":"apple","vendor": "apple", "name": "Apple Silicon (unified memory)", "vramMB": hw.vram, "unifiedMemory": true}));
         hw.sources.push("apple-metal");
         return hw;
     }
@@ -221,7 +262,7 @@ async fn hardware() -> Hardware {
             {
                 let free = free.trim().parse::<u64>().ok().map(|n| n.min(vram));
                 hw.gpus.push(
-                    json!({"vendor": "nvidia", "name":name.trim(), "vramMB":vram, "freeMB":free}),
+                    json!({"id":format!("nvidia-{}",hw.gpus.len()),"vendor": "nvidia", "name":name.trim(), "vramMB":vram, "freeMB":free}),
                 );
             }
         }
@@ -229,9 +270,21 @@ async fn hardware() -> Hardware {
             hw.sources.push("nvidia-smi");
         }
     }
-    let cards = sysfs().await;
+    let mut cards = sysfs().await;
     if !cards.is_empty() {
         hw.sources.push("sysfs");
+        if cards.iter().any(|g| g["vendor"] == "amd")
+            && let Some(info) = capture("rocminfo", &[]).await
+        {
+            mark_apus(&mut cards, &info);
+            if info.contains("Memory Properties:")
+                && info.lines().any(|line| {
+                    line.trim().starts_with("Device Type:") && line.trim().ends_with("GPU")
+                })
+            {
+                hw.sources.push("rocminfo");
+            }
+        }
         hw.gpus.extend(cards);
     } else if let Some(text) = capture("rocm-smi", &["--showmeminfo", "vram", "--json"]).await {
         let cards = read_rocm(&text);
@@ -241,12 +294,6 @@ async fn hardware() -> Hardware {
         }
     }
     hw.vram = hw.gpus.iter().filter_map(|g| g["vramMB"].as_u64()).sum();
-    hw.shared = hw
-        .gpus
-        .iter()
-        .filter_map(|g| g["sharedMemoryMB"].as_u64())
-        .max()
-        .unwrap_or_default();
     if !hw.gpus.is_empty() {
         hw.free_vram = hw.gpus.iter().map(|g| g["freeMB"].as_u64()).sum();
     }
@@ -341,35 +388,58 @@ fn local_catalog(engine: Engine) -> Vec<Value> {
     .collect()
 }
 
+fn gpu_budget(gpu: &Value, ram_limit: u64, engine: Engine) -> u64 {
+    let total = gpu["vramMB"].as_u64().unwrap_or_default();
+    let free = gpu["freeMB"].as_u64().unwrap_or(total);
+    if gpu["unifiedMemory"] == true {
+        if engine == Engine::Vllm {
+            return 0;
+        }
+        if gpu["vendor"] == "apple" {
+            return (total.saturating_mul(85) / 100).min(ram_limit);
+        }
+        if engine == Engine::Ollama {
+            let aperture = gpu["sharedMemoryMB"].as_u64().unwrap_or_default();
+            let available = gpu["freeSharedMB"]
+                .as_u64()
+                .unwrap_or(aperture)
+                .min(ram_limit);
+            // The firmware reservation has already been subtracted from MemTotal.
+            return (total.saturating_add(aperture).saturating_mul(85) / 100)
+                .min(free.saturating_add(available));
+        }
+    }
+    (total.saturating_mul(85) / 100).min(free)
+}
+
+fn memory_limit(hw: &Hardware) -> u64 {
+    (hw.ram.saturating_mul(80) / 100).min(hw.available.unwrap_or(hw.ram))
+}
+
 fn score(
     mut entries: Vec<Value>,
     hw: &Hardware,
-    force_unified: bool,
+    selected: Option<&Value>,
     lite: u64,
     engine: Engine,
 ) -> Vec<Value> {
-    let unified = (hw.unified || (force_unified && engine == Engine::Ollama)) && hw.vram > 0;
-    let ram_limit = (hw.ram.saturating_mul(80) / 100).min(hw.available.unwrap_or(hw.ram));
-    let card = hw
-        .gpus
-        .iter()
-        .map(|g| {
-            let total = g["vramMB"].as_u64().unwrap_or_default();
-            (total.saturating_mul(85) / 100).min(g["freeMB"].as_u64().unwrap_or(total))
-        })
-        .max()
-        .unwrap_or_default();
-    // Don't assume the engine can pool memory across dissimilar devices.
-    let ideal = if engine == Engine::Vllm {
-        if unified { 0 } else { card }
-    } else if unified {
-        (hw.vram.saturating_add(hw.shared).saturating_mul(85) / 100).min(ram_limit)
-    } else if hw.vram > 0 {
-        card
+    let ram_limit = memory_limit(hw);
+    let unified = selected.is_some_and(|gpu| gpu["unifiedMemory"] == true);
+    let ideal = selected.map_or_else(
+        || {
+            if engine == Engine::Vllm {
+                0
+            } else {
+                (hw.ram / 2).min(6000).min(ram_limit)
+            }
+        },
+        |gpu| gpu_budget(gpu, ram_limit, engine),
+    );
+    let spill = if engine == Engine::Vllm || (unified && engine == Engine::Ollama) {
+        0
     } else {
-        (hw.ram / 2).min(6000).min(ram_limit)
+        ram_limit
     };
-    let spill = if engine == Engine::Vllm { 0 } else { ram_limit };
     for entry in &mut entries {
         let weights = entry["vramMB"].as_u64().unwrap_or_default();
         // Rough runtime + short-context cache allowance. Not a benchmark.
@@ -412,7 +482,9 @@ fn score(
         let margin = i64::try_from(ideal).unwrap_or(i64::MAX) - i64::try_from(mb).unwrap_or(i64::MAX);
         let mut view = json!({"entry": entry, "fits": fits, "fitTier": tier, "fitMargin": margin, "recommended": recommended});
         if recommended && !fits {
-            view["note"] = if unified || hw.vram == 0 {
+            view["note"] = if unified && engine == Engine::LlamaCpp && !hw.unified {
+                json!("Above the reserved GPU budget. Placement depends on the llama.cpp backend and offload settings.")
+            } else if unified || hw.vram == 0 {
                 json!("Leaves less memory for other work. Try a smaller model first.")
             } else {
                 json!("May use system RAM and run more slowly.")
@@ -456,15 +528,37 @@ pub(super) async fn recommend(
             entry
         }
     });
-    let (hw, entries) = if engine == Engine::Ollama {
+    let (mut hw, entries) = if engine == Engine::Ollama {
         tokio::join!(hardware(), futures_util::future::join_all(hydrate))
     } else {
         (hardware().await, local_catalog(engine))
     };
+    let requested = super::query_value(query.as_deref(), "gpu");
+    let force = engine == Engine::Ollama && c.get("ollama.unifiedMemory").await? == true;
+    let ram_limit = memory_limit(&hw);
+    let single = hw.gpus.len() == 1;
+    for gpu in &mut hw.gpus {
+        // A host-wide switch must never turn every card on a mixed host into an APU.
+        if force && single && !hw.sources.contains(&"rocminfo") && gpu["vendor"] == "amd" {
+            gpu["unifiedMemory"] = json!(true);
+        }
+        gpu["budgetMB"] = json!(gpu_budget(gpu, ram_limit, engine));
+    }
+    let selected = if let Some(id) = requested {
+        let Some(gpu) = hw.gpus.iter().find(|g| g["id"] == id) else {
+            return Ok(error(
+                StatusCode::BAD_REQUEST,
+                "GPU unavailable. Scan again to refresh the device list.",
+            ));
+        };
+        Some(gpu)
+    } else {
+        hw.gpus.iter().max_by_key(|g| g["budgetMB"].as_u64())
+    };
     let scored = score(
         entries,
         &hw,
-        c.get("ollama.unifiedMemory").await? == true,
+        selected,
         c.get("agent.liteModelMaxParams")
             .await?
             .as_u64()
@@ -476,7 +570,7 @@ pub(super) async fn recommend(
         "hardware": {
             "gpus": hw.gpus, "totalVramMB": hw.vram, "ramMB": hw.ram, "platform": platform,
             "cpu": {"cores": std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get), "arch": arch},
-            "availableRamMB": hw.available, "freeVramMB": hw.free_vram, "unified":hw.unified, "source": hw.sources
+            "availableRamMB": hw.available, "freeVramMB": hw.free_vram, "selectedGpu":selected.map(|g| &g["id"]), "unified":selected.is_some_and(|g| g["unifiedMemory"] == true), "source": hw.sources
         },
         "scored": scored,
     })))
@@ -701,6 +795,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_apu_uses_gtt_and_only_with_ollama() {
+        let mut cards = [
+            json!({"vendor":"amd","chip":1,"vramMB":32768,"sharedMemoryMB":40000}),
+            json!({"vendor":"amd","chip":2,"vramMB":16384,"sharedMemoryMB":40000}),
+        ];
+        mark_apus(
+            &mut cards,
+            "Agent 1\n Device Type: GPU\n Chip ID: 1(0x1)\n Memory Properties: \nAgent 2\n Device Type: GPU\n Chip ID: 2(0x2)\n Memory Properties: APU\n Marketing Name: Integrated",
+        );
+        assert_eq!(cards[1]["name"], "Integrated");
+        assert_eq!(
+            gpu_budget(&cards[0], 64000, Engine::Ollama),
+            32768 * 85 / 100
+        );
+        assert_eq!(
+            gpu_budget(&cards[1], 64000, Engine::Ollama),
+            56384 * 85 / 100
+        );
+        assert_eq!(gpu_budget(&cards[1], 1000, Engine::Ollama), 17384);
+        assert_eq!(
+            gpu_budget(&cards[1], 64000, Engine::LlamaCpp),
+            16384 * 85 / 100
+        );
+        assert_eq!(gpu_budget(&cards[1], 64000, Engine::Vllm), 0);
+    }
+
+    #[test]
     fn separate_amd_devices_have_independent_memory_budgets() {
         let cards = read_rocm(
             r#"{"card0":{"VRAM Total Memory (B)":"8589934592","VRAM Total Used Memory (B)":1073741824},"card1":{"VRAM Total Memory (B)":4294967296}}"#,
@@ -718,7 +839,7 @@ mod tests {
             ..Hardware::default()
         };
         for engine in [Engine::LlamaCpp, Engine::Vllm] {
-            let rows = score(local_catalog(engine), &hw, false, 0, engine);
+            let rows = score(local_catalog(engine), &hw, None, 0, engine);
             assert!(
                 rows.iter()
                     .all(|r| r["recommended"] == false && r["fitTier"] == "too-big")
@@ -735,7 +856,13 @@ mod tests {
             gpus: vec![gpu.clone(), gpu],
             ..Hardware::default()
         };
-        let rows = score(local_catalog(Engine::Vllm), &hw, false, 0, Engine::Vllm);
+        let rows = score(
+            local_catalog(Engine::Vllm),
+            &hw,
+            hw.gpus.first(),
+            0,
+            Engine::Vllm,
+        );
         assert!(rows.iter().any(|r| r["recommended"] == true));
         for row in rows {
             assert_eq!(
