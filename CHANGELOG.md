@@ -47,7 +47,8 @@ labels reflect blast radius, not contract guarantees.
   for work of several steps and for all other tools.
 - Plan mode now refuses the tools that change files, as `/plan` says. Before,
   only the agents it delegated to were held to that.
-- The general agent's instructions name the tools that store a fact correctly.
+- Agent instructions and tool descriptions name tools by their registered names.
+  Several roles were told to call artifact and phone tools that do not exist.
 - `OCTIPUS_EXPERIMENTS` and `OCTIPUS_OPENROUTER_ONLY` switch on experimental
   error recovery and a fixed OpenRouter upstream for comparisons. Both are off
   by default (docs/CONFIGURATION.md).

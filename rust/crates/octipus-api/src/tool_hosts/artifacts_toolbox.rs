@@ -40,7 +40,7 @@ impl ArtifactsToolbox {
             handlers: vec![
                 h(
                     "list",
-                    "List artifact-toolbox tools (collectors, transforms, widgets, exporters) as a compact one-line-per-tool index. Optional `family` filter. Pair with `art_toolbox_describe` to get parameters / examples once you have a candidate id.",
+                    "List artifact-toolbox tools (collectors, transforms, widgets, exporters) as a compact one-line-per-tool index. Optional `family` filter. Pair with `artifacts_toolbox__describe` to get parameters / examples once you have a candidate id.",
                     schema(
                         &json!({ "family": { "type": "string", "description": "Optional family filter: collect | transform | widget | export.", "enum": FAMILIES } }),
                         &[],
@@ -59,7 +59,7 @@ impl ArtifactsToolbox {
                 ),
                 h(
                     "describe",
-                    "Get the full manifest for one toolbox tool: parameter schema, return shape, worked examples, default permission tier, common gotchas. Call after `art_toolbox_search` narrows the candidate down to one.",
+                    "Get the full manifest for one toolbox tool: parameter schema, return shape, worked examples, default permission tier, common gotchas. Call after `artifacts_toolbox__search` narrows the candidate down to one.",
                     schema(
                         &json!({ "id": { "type": "string", "description": "Tool id to describe." } }),
                         &["id"],
@@ -106,7 +106,7 @@ fn run(name: &str, args: &Map<String, Value>) -> Result<Value, ToolError> {
         "search" => {
             let q = text("query");
             if q.is_empty() {
-                return fail("art_toolbox_search: `query` is required".into());
+                return fail("artifacts_toolbox__search: `query` is required".into());
             }
             let k = args
                 .get("k")
@@ -119,12 +119,12 @@ fn run(name: &str, args: &Map<String, Value>) -> Result<Value, ToolError> {
         "describe" => {
             let id = text("id");
             if id.is_empty() {
-                return fail("art_toolbox_describe: `id` is required".into());
+                return fail("artifacts_toolbox__describe: `id` is required".into());
             }
             describe(&id).map_or_else(
                 || {
                     fail(format!(
-                        "art_toolbox_describe: unknown tool \"{id}\" — try art_toolbox_search"
+                        "artifacts_toolbox__describe: unknown tool \"{id}\" — try artifacts_toolbox__search"
                     ))
                 },
                 Ok,
@@ -133,7 +133,7 @@ fn run(name: &str, args: &Map<String, Value>) -> Result<Value, ToolError> {
         "design" => Ok(json!({ "guide": DESIGN_GUIDE })),
         "validate" => {
             if !args.get("sources").is_some_and(Value::is_array) {
-                return fail("art_toolbox_validate: `sources` must be an array".into());
+                return fail("artifacts_toolbox__validate: `sources` must be an array".into());
             }
             let mut spec = Map::new();
             for k in ["sources", "transforms", "widgets", "exports"] {

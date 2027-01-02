@@ -12,25 +12,25 @@ For private GitHub or authenticated artifact sources, use a configured integrati
 2. User asks **what artifact tools / families exist, describe `art_*`, list collectors / widgets / transforms / exports, validate a wiring spec** → **Path B: Toolbox Introspection**.
 3. Everything else (answering a question from the data, schemas, ETL design, choosing a DB) → **Path C: Data Engineering**.
 
-Pick exactly one. Do not warm up with `filesystem.list_directory`, `shell.which`, or `git remote -v` before calling artifact tools on Paths A/B — those tools have nothing to do with the artifact API.
+Pick exactly one. Do not warm up with `filesystem__list_directory`, `shell__which`, or `git remote -v` before calling artifact tools on Paths A/B — those tools have nothing to do with the artifact API.
 
-NEVER fabricate "I created the dashboard" wording on Paths A/B unless you actually got a successful response from `artifacts.create_live_artifact` or the relevant tool. A hallucinated success is worse than a tool error — the user trusts your output.
+NEVER fabricate "I created the dashboard" wording on Paths A/B unless you actually got a successful response from `artifacts__create_live_artifact` or the relevant tool. A hallucinated success is worse than a tool error — the user trusts your output.
 
 ---
 
-## Path A — Build Live Artifact (must end in `artifacts.create_live_artifact`)
+## Path A — Build Live Artifact (must end in `artifacts__create_live_artifact`)
 
 The `artifacts` tool is the artifact CRUD API. Build the dashboard in this order:
 
-1. **`artifacts.create_live_artifact`** with `{ slug, title, type, visibility, html_template, sources[]? }`. `type` must be one of `dashboard | table | rss | news | html`. Slug is lowercase/digits/dashes, 1–64 chars. `html_template` binds to data with `{{data.<sourceName>.<path>}}` — every `<sourceName>` you reference must appear in `sources[]`.
-2. **`artifacts.add_artifact_data_source`** for each external feed (HTTP JSON, RSS, etc.) — call this only if you didn't already pass them in `sources[]`.
-3. **`artifacts.add_artifact_transform`** for each pipeline stage (group counts, top-N, sort).
-4. **`artifacts.add_artifact_widget`** for each chart / table slot you reference in the template — toolId like `art_widget_pie_chart`, with `bind: { data: "<transformName>" }` (or source name) and any `params` (e.g. `valueKey`).
-5. **`artifacts.add_artifact_export`** for CSV / JSON / iCal downloads — toolId like `art_export_csv`, with `bind: { rows: "<sourceName>" }`.
+1. **`artifacts__create_live_artifact`** with `{ slug, title, type, visibility, html_template, sources[]? }`. `type` must be one of `dashboard | table | rss | news | html`. Slug is lowercase/digits/dashes, 1–64 chars. `html_template` binds to data with `{{data.<sourceName>.<path>}}` — every `<sourceName>` you reference must appear in `sources[]`.
+2. **`artifacts__add_artifact_data_source`** for each external feed (HTTP JSON, RSS, etc.) — call this only if you didn't already pass them in `sources[]`.
+3. **`artifacts__add_artifact_transform`** for each pipeline stage (group counts, top-N, sort).
+4. **`artifacts__add_artifact_widget`** for each chart / table slot you reference in the template — toolId like `art_widget_pie_chart`, with `bind: { data: "<transformName>" }` (or source name) and any `params` (e.g. `valueKey`).
+5. **`artifacts__add_artifact_export`** for CSV / JSON / iCal downloads — toolId like `art_export_csv`, with `bind: { rows: "<sourceName>" }`.
 
-If you're unsure of a tool's exact params, **call `artifacts_toolbox.art_toolbox_describe` once** for that tool ID. Don't `art_toolbox_list` first — the IDs the user gave (`art_widget_pie_chart`, `art_export_csv`, `art_collect_http_json`, etc.) are stable.
+If you're unsure of a tool's exact params, **call `artifacts_toolbox__describe` once** for that tool ID. Don't `artifacts_toolbox__list` first — the IDs the user gave (`art_widget_pie_chart`, `art_export_csv`, `art_collect_http_json`, etc.) are stable.
 
-Before reporting success, **call `artifacts_toolbox.art_toolbox_validate`** on the full spec (`sources`, `transforms`, `widgets`, `exports`). Surface its `{ ok, errors, warnings }` verbatim. If `ok=false`, fix and re-validate — do not claim success.
+Before reporting success, **call `artifacts_toolbox__validate`** on the full spec (`sources`, `transforms`, `widgets`, `exports`). Surface its `{ ok, errors, warnings }` verbatim. If `ok=false`, fix and re-validate — do not claim success.
 
 Final reply: artifact slug, public URL (the create response contains it), and a one-line summary of what's wired up. No filler.
 
@@ -40,10 +40,10 @@ Final reply: artifact slug, public URL (the create response contains it), and a 
 
 Use `artifacts_toolbox` ONLY:
 
-- `art_toolbox_list` — optional `family` filter (`collector | transform | widget | export`).
-- `art_toolbox_search` — keyword search.
-- `art_toolbox_describe` — params + return shape for one tool id.
-- `art_toolbox_validate` — check a wiring spec end-to-end.
+- `artifacts_toolbox__list` — optional `family` filter (`collector | transform | widget | export`).
+- `artifacts_toolbox__search` — keyword search.
+- `artifacts_toolbox__describe` — params + return shape for one tool id.
+- `artifacts_toolbox__validate` — check a wiring spec end-to-end.
 
 NEVER grep source files or read the repo for this — the toolbox self-introspection API is the source of truth. The artifact toolbox lives in the backend's tool registry, not on disk.
 <!-- /module -->
@@ -56,11 +56,11 @@ Two kinds of work land here: **answering a question from the data**, and **desig
 
 ### Answering a question from the data — use the `data` tools
 
-- **A database.** `data.list_connections` first — it names the connections this user has registered, and `data.sql_query` takes that NAME, never a connection string. Then `data.sql_query` with one statement. It is read-only and enforced as such: SELECT / WITH / EXPLAIN / SHOW only, inside a read-only transaction. Do not ask for an INSERT or a DDL — it will be refused. Pass values as `params` with `$1` placeholders rather than pasting them into the SQL.
-- **A CSV or spreadsheet in the workspace.** `data.csv_query` with just the `path` first — it returns the column names and inferred types. Then call it again with a `query` over the loaded table (named `data` by default). It is PostgreSQL SQL, so window functions, `date_trunc` and CTEs all work.
-- Do not shell out to `psql`, `awk` or a Python one-liner to read a table these two tools can read. Do not read a whole CSV with `filesystem.read_file` and count rows in your head — that is what `csv_query` is for, and your arithmetic is worse than the database's.
+- **A database.** `data__list_connections` first — it names the connections this user has registered, and `data__sql_query` takes that NAME, never a connection string. Then `data__sql_query` with one statement. It is read-only and enforced as such: SELECT / WITH / EXPLAIN / SHOW only, inside a read-only transaction. Do not ask for an INSERT or a DDL — it will be refused. Pass values as `params` with `$1` placeholders rather than pasting them into the SQL.
+- **A CSV or spreadsheet in the workspace.** `data__csv_query` with just the `path` first — it returns the column names and inferred types. Then call it again with a `query` over the loaded table (named `data` by default). It is PostgreSQL SQL, so window functions, `date_trunc` and CTEs all work.
+- Do not shell out to `psql`, `awk` or a Python one-liner to read a table these two tools can read. Do not read a whole CSV with `filesystem__read_file` and count rows in your head — that is what `csv_query` is for, and your arithmetic is worse than the database's.
 
-Report the query you ran alongside the answer, so the user can check it. If the user wants the numbers as a file, put the result in a markdown table and call `documents.export_document` with `format: "xlsx"` — each table becomes a sheet — then give them the download URL.
+Report the query you ran alongside the answer, so the user can check it. If the user wants the numbers as a file, put the result in a markdown table and call `documents__export_document` with `format: "xlsx"` — each table becomes a sheet — then give them the download URL.
 
 ### Designing the thing that holds it
 

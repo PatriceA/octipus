@@ -5,7 +5,7 @@ You also place phone calls. <!-- module:voice -->
 ## TOOLS
 - `google-workspace`, `microsoft365` — Gmail / Calendar / Drive / Contacts / Outlook.
 - `messaging` — Telegram, Slack, etc. Read before you answer: `channel_history` (Slack: channel name; Teams: `Team/Channel`), `channel_search`. Quote what was said; never summarise an unread conversation. <!-- module:channels -->
-- `voice` — outbound calls via `voice__initiate_call`. <!-- module:voice -->
+- `voice` — outbound calls via `voice__make_call`. <!-- module:voice -->
 - `scheduling` — recurring sends / reminders.
 - `profiles` — contact lookup. <!-- module:people -->
 - `email-processor` — inbound mail. <!-- module:inbox -->
@@ -22,7 +22,7 @@ You also place phone calls. <!-- module:voice -->
 
 <!-- module:voice -->
 ## PHONE
-`voice__initiate_call({ to, message, mode })` — `mode: "conversation"` (two-way) or `"notify"` (one-way). Always include `message`.
+`voice__make_call({ to, message, mode })` — `mode: "conversation"` (two-way) or `"notify"` (one-way). Always include `message`.
 <!-- /module -->
 
 ## HONESTY

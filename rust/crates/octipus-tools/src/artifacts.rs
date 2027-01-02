@@ -177,7 +177,7 @@ impl<H: ArtifactsHost> Artifacts<H> {
 
 const SOURCES_PARAM_DESCRIPTION: &str = concat!(
     "Initial data sources. PREFERRED: pass `{ name, kind: \"toolbox\", tool_id: \"<art_collect_*>\", config: <params>, refresh_seconds? }` — ",
-    "discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. ",
+    "discover ids via `artifacts_toolbox__list({ family: \"collect\" })` / `artifacts_toolbox__search` / `artifacts_toolbox__describe`. ",
     "DEPRECATED inline kinds (kept for back-compat, do not author new artifacts with these): ",
     "`http` / `rss` / `tool` / `mcp` / `skill_query` with config matching the legacy shape — see docs/ARTIFACTS.md. ",
     "Example: `[{ \"name\": \"feed\", \"kind\": \"toolbox\", \"tool_id\": \"art_collect_rss\", \"config\": { \"url\": \"https://hnrss.org/frontpage\" } }]`. ",
@@ -189,16 +189,16 @@ const CREATE_DESCRIPTION: &str = concat!(
     "Returns `{ embedUrl, outerUrl, appUrl, shareUrl, visibility, warnings }`. ",
     "`shareUrl` is the link to hand the user: `outerUrl` for `public`, in-app `appUrl` for `workspace` / `private` / `signed`. Signed external sharing requires a share-link token; never hand out a bare signed outerUrl. ",
     "RECOMMENDED FLOW (toolbox-first — no hand-authored HTML): ",
-    "(a) `art_toolbox_search` / `art_toolbox_describe` to pick collector + widget + export tool ids; ",
+    "(a) `artifacts_toolbox__search` / `artifacts_toolbox__describe` to pick collector + widget + export tool ids; ",
     "(b) call this with `sources: [{ name, kind: \"toolbox\", tool_id, config }]` and leave `html_template` empty; ",
     "(c) after create, call `add_artifact_transform` / `add_artifact_widget` / `add_artifact_export` to fill in the page — widgets without a template render via the default CSS grid; ",
-    "(d) call `art_toolbox_validate` BEFORE add_* calls to fail fast on bad wiring. ",
+    "(d) call `artifacts_toolbox__validate` BEFORE add_* calls to fail fast on bad wiring. ",
     "IMPORTANT: ",
     "(1) If you DO pass `html_template` with `{{data.<name>.…}}` placeholders, every `<name>` MUST exist in `sources[]` or in a transform attached later. ",
     "(2) Default `visibility` is `workspace`, which means the public URL returns 404 to anyone not signed in. Pass `visibility: \"public\"` for a shareable link or `\"signed\"` for share-token only. ",
     "(3) After create, the page only auto-refreshes when at least one viewer has loaded it recently — open the `outerUrl` to confirm the first render. ",
     "(4) Interactive pages work: `<script>` blocks and `onclick=\"…\"` handlers in `html_template` are compiled into a CSP-pinned bundle served with the page. Third-party/CDN `<script src>` is not allowed — inline the code. ",
-    "(5) If you author `html_template` or `css` BY HAND, call `art_toolbox_design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature."
+    "(5) If you author `html_template` or `css` BY HAND, call `artifacts_toolbox__design` first — it returns the product palette, type scale and layout rules. Without it hand-authored pages come out looking like a generic default, which is the most common complaint about this feature."
 );
 
 const REFRESH_INSTRUCTION_DESCRIPTION: &str = concat!(
@@ -220,14 +220,14 @@ const GET_DESCRIPTION: &str = concat!(
     "Read the full pipeline spec of one artifact in the current workspace. ",
     "Pass `slug` (preferred) or `id`. Returns the artifact metadata together with its ",
     "current `sources`, `transforms`, `widgets`, `exports`, and the active version body ",
-    "(`html_template`, `css`). Use this BEFORE `art_toolbox_validate` when validating an ",
+    "(`html_template`, `css`). Use this BEFORE `artifacts_toolbox__validate` when validating an ",
     "existing artifact — feed the returned arrays back to the validator verbatim. ",
     "Returns `{ error: \"not found\" }` when slug/id does not resolve in the workspace."
 );
 
 const SOURCE_CONFIG_DESCRIPTION: &str = concat!(
     "Source params. ",
-    "toolbox: whatever the collector takes — call `art_toolbox_describe({ id: tool_id })` for the parameter schema and a worked example. ",
+    "toolbox: whatever the collector takes — call `artifacts_toolbox__describe({ id: tool_id })` for the parameter schema and a worked example. ",
     "http: `{ url, method?, headers? }`. ",
     "rss: `{ url }` (returns `items[]` with title/link/pubDate/summary). ",
     "tool: `{ tool, params? }`. ",
@@ -337,7 +337,7 @@ fn handlers() -> Vec<Handler> {
         (
             "tool_id",
             "string",
-            "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `art_toolbox_list({ family: \"collect\" })`.",
+            "Required when `kind = \"toolbox\"`. Registered collector id, e.g. `art_collect_http_json`, `art_collect_rss`, `art_collect_html_scrape`. Discover via `artifacts_toolbox__list({ family: \"collect\" })`.",
             false,
         ),
         ("config", "object", SOURCE_CONFIG_DESCRIPTION, false),
@@ -359,7 +359,7 @@ fn handlers() -> Vec<Handler> {
         h("update_live_artifact", UPDATE_DESCRIPTION, "write", update),
         h(
             "add_artifact_data_source",
-            "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `art_toolbox_list({ family: \"collect\" })` / `art_toolbox_search` / `art_toolbox_describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
+            "Attach a data source to an artifact. The `name` you pick is what templates and transforms bind to (`{{data.<name>.…}}` / `inputName: \"<name>\"`). PREFERRED: `kind: \"toolbox\"` + `tool_id` — discover ids via `artifacts_toolbox__list({ family: \"collect\" })` / `artifacts_toolbox__search` / `artifacts_toolbox__describe`. Legacy inline kinds (`http`/`rss`/`tool`/`mcp`/`skill_query`) still work for back-compat but should not be used for new sources.",
             "write",
             add_source,
         ),
@@ -411,7 +411,7 @@ fn handlers() -> Vec<Handler> {
         ),
         h(
             "add_artifact_transform",
-            "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use art_toolbox_search to find a transform id.",
+            "Attach a toolbox transform to an artifact. The transform runs at render time over the named upstream source/transform output. Use artifacts_toolbox__search to find a transform id.",
             "write",
             s(&[
                 artifact_id,
@@ -980,7 +980,7 @@ impl<H: ArtifactsHost> Artifacts<H> {
                 }
                 let refusal = match self.host.toolbox_family(&tool_id).await {
                     None => Some(format!(
-                        "unknown toolbox tool \"{tool_id}\" — call art_toolbox_search to discover valid ids"
+                        "unknown toolbox tool \"{tool_id}\" — call artifacts_toolbox__search to discover valid ids"
                     )),
                     Some(f) if f != "collect" => {
                         Some(format!("tool \"{tool_id}\" is a {f} tool, not a collector"))
@@ -1187,13 +1187,13 @@ impl<H: ArtifactsHost> Artifacts<H> {
         if toolbox {
             if tool_id.is_empty() {
                 return Ok(
-                    json!({ "error": "kind=\"toolbox\" requires tool_id (use art_toolbox_search to find a collector)" }),
+                    json!({ "error": "kind=\"toolbox\" requires tool_id (use artifacts_toolbox__search to find a collector)" }),
                 );
             }
             match self.host.toolbox_family(&tool_id).await {
                 None => {
                     return Ok(
-                        json!({ "error": format!("unknown toolbox tool \"{tool_id}\" — call art_toolbox_search to discover valid ids") }),
+                        json!({ "error": format!("unknown toolbox tool \"{tool_id}\" — call artifacts_toolbox__search to discover valid ids") }),
                     );
                 }
                 Some(f) if f != "collect" => {
