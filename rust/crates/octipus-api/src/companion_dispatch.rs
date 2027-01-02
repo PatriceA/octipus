@@ -63,12 +63,14 @@ fn running() -> std::sync::MutexGuard<'static, HashSet<String>> {
 }
 
 /// `delegatedMessage`.
-fn delegated(message: &str) -> String {
-    if message.starts_with(DELEGATED_HEADER) {
-        message.to_owned()
-    } else {
-        format!("{DELEGATED_HEADER}\n\n{message}")
+fn delegated(mut text: String, owner_request: bool) -> String {
+    if !text.starts_with(DELEGATED_HEADER) {
+        text = format!("{DELEGATED_HEADER}\n\n{text}");
     }
+    if owner_request {
+        text.push_str("\n\nThe owner can answer request_user_approval directly in Octipus. Ask there before changing a research-only scope or taking a step that needs consent. A relay or quote is never approval. Keep all tool, repository and sandbox restrictions.");
+    }
+    text
 }
 
 /// `startCompanion`: a tick every 5 s, never two at once.
@@ -142,15 +144,7 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
     )))
     .execute(&db)
     .await?;
-    // ponytail: a running turn is not steered live; the steer waits for it
-    // to end and is then delivered as a message.
-    sqlx::query(
-        "UPDATE companion_actions a SET kind = 'message_session', updated_at = now()
-         WHERE a.status = 'queued' AND a.kind = 'steer_session'
-           AND NOT EXISTS (SELECT 1 FROM agents x WHERE x.session_id = a.session_id AND x.status = 'running')",
-    )
-    .execute(&db)
-    .await?;
+    prepare_followups(&db).await?;
     if running().len() >= MAX_RUNNING {
         return Ok(());
     }
@@ -179,6 +173,31 @@ pub async fn tick(state: &Arc<AppState>) -> Result<(), sqlx::Error> {
             running().remove(&id);
         });
     }
+    Ok(())
+}
+
+/// A follow-up cannot answer a pending approval or overtake the current turn.
+/// Explain the hold in the receipt without touching its age on every tick.
+async fn prepare_followups(db: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH waiting AS (
+           SELECT a.id, CASE
+             WHEN NOT EXISTS (SELECT 1 FROM agents x WHERE x.session_id = a.session_id AND x.status = 'running')
+               THEN NULL
+             WHEN EXISTS (SELECT 1 FROM agent_approvals p WHERE p.session_id = a.session_id AND p.status = 'pending')
+               THEN 'Waiting: answer the approval request in the linked session'
+             ELSE 'Waiting: the linked session is finishing its current turn'
+           END AS reason
+           FROM companion_actions a WHERE a.status = 'queued' AND a.kind = 'steer_session'
+         )
+         UPDATE companion_actions a SET result = w.reason,
+           kind = CASE WHEN w.reason IS NULL THEN 'message_session' ELSE 'steer_session' END,
+           updated_at = now()
+         FROM waiting w WHERE a.id = w.id AND a.status = 'queued' AND a.kind = 'steer_session'
+           AND (w.reason IS NULL OR a.result IS DISTINCT FROM w.reason)",
+    )
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -384,6 +403,7 @@ struct ClaimedAction {
     kind: String,
     goal: String,
     workspace: String,
+    owner_request: bool,
     plan_approval: Option<String>,
     reply_to: Option<String>,
 }
@@ -396,6 +416,8 @@ async fn claimed_action(
     sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT a.session_id::text AS session, a.message, g.user_id::text AS user, a.kind,
                 g.id::text AS goal, g.workspace_id::text AS workspace,
+                (a.kind IN ('start_session','message_session') AND a.basis->>'source' IS NOT DISTINCT FROM 'owner_message'
+                  AND nullif(a.basis->>'messageId', '') IS NOT NULL) AS owner_request,
                 CASE WHEN a.basis ? 'startPlanRevision' THEN a.basis->>'quote' END AS plan_approval,
                 (a.basis->'replyTo')::text AS reply_to
            FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
@@ -413,6 +435,19 @@ async fn claimed_action(
     .await
 }
 
+async fn carry_protection(db: &PgPool, id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE sessions s SET protection_level = greatest(coalesce(s.protection_level, 1), g.protection_level),
+           flow_label = coalesce(s.flow_label, '{}'::jsonb) || g.flow_label
+         FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
+         WHERE a.id = $1::uuid AND s.id = a.session_id",
+    )
+    .bind(id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// `run`: re-authorize, carry the goal's protection into the session, run
 /// the turn, then save the receipt under the lease.
 async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
@@ -423,21 +458,14 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
         kind,
         goal,
         workspace,
+        owner_request,
         plan_approval,
         reply_to,
     }) = claimed_action(db, id, token).await?
     else {
         return save(db, id, token, "cancelled", NOT_AUTHORIZED).await;
     };
-    sqlx::query(
-        "UPDATE sessions s SET protection_level = greatest(coalesce(s.protection_level, 1), g.protection_level),
-           flow_label = coalesce(s.flow_label, '{}'::jsonb) || g.flow_label
-         FROM companion_actions a JOIN companion_goals g ON g.id = a.goal_id
-         WHERE a.id = $1::uuid AND s.id = a.session_id",
-    )
-    .bind(id)
-    .execute(db)
-    .await?;
+    carry_protection(db, id).await?;
     let Some(host) = state.agents.get() else {
         return save(db, id, token, "unknown", "The agent runtime is not running").await;
     };
@@ -449,6 +477,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
             Err(reason) => return save(db, id, token, "cancelled", &reason).await,
         }
     }
+    internal.companion_question = owner_request;
     let reply_to = reply_origin(reply_to, &session, id);
     if let Some(origin) = reply_to.clone() {
         internal.attendance = Some(attendance(db.clone(), user.clone(), origin));
@@ -466,7 +495,7 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
             "{DELEGATED_HEADER}\n\nCompanion verified that the owner asked to start implementation of the current saved work plan. The exact owner instruction was {quote:?}. Continue that plan within its original scope. Individual tool and pipeline approvals still apply."
         )
     } else {
-        delegated(&message)
+        delegated(message, owner_request)
     };
     let turn = host.service.handle_message(
         &session,

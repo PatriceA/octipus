@@ -1597,8 +1597,11 @@ async fn root_setup(
                     .as_ref()
                     .map(|s| companion.internal.authority_revision.unwrap_or(s.revision)),
             },
-            email,
-            companion.unattended,
+            crate::turn_tools::ExecutionMode {
+                email,
+                unattended: companion.unattended,
+                companion_question: companion.internal.companion_question && !monitor_delivery,
+            },
         )
         .await
         .inspect_err(|err| tracing::warn!(%err, "native tool groups unavailable for this turn"))

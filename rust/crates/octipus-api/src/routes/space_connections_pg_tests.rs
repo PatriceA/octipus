@@ -587,9 +587,16 @@ async fn members_read_what_an_owner_released() {
             call.await.unwrap_err();
         }
     }
-    let run = executor_with_mode(&w.state, turn("ed", "user"), false, true)
-        .await
-        .unwrap();
+    let run = executor_with_mode(
+        &w.state,
+        turn("ed", "user"),
+        crate::turn_tools::ExecutionMode {
+            unattended: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     assert!(run("project_connections__read", args.clone()).is_none());
     // An agent of the API, a hook or their children: `trigger` alone says "user".
     let by_nobody = Turn {

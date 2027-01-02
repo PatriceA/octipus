@@ -592,6 +592,9 @@ pub struct InternalTurn {
     pub prepare: Option<BeforeStart>,
     /// Hold a channel's approval destination until this turn releases the queue.
     pub attendance: Option<BeginAttendance>,
+    /// An owner-initiated Companion delegation may put a question to the
+    /// owner. It remains a monitor turn for all execution permissions.
+    pub companion_question: bool,
     /// The schedule the turn runs for; its agent keeps it in `origin`.
     pub hook_id: Option<String>,
     /// Set on the owner's chat reply that Companion takes for another session.
@@ -608,6 +611,7 @@ impl std::fmt::Debug for InternalTurn {
             .field("before_start", &self.before_start.is_some())
             .field("prepare", &self.prepare.is_some())
             .field("attendance", &self.attendance.is_some())
+            .field("companion_question", &self.companion_question)
             .field("hook_id", &self.hook_id)
             .field("reply_to", &self.reply_to)
             .finish()
