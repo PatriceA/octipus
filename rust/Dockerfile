@@ -44,7 +44,8 @@ COPY rust/bin/ rust/bin/
 COPY rust/plugins/ rust/plugins/
 # build.rs downloads and pins the Postgres + pgvector bundle of
 # STORAGE_MODE=embedded (decision D1); curl and xz come with this image.
-# CI sets `smoke` on pull requests (rust/Cargo.toml): same code, no optimiser.
+# CI sets `smoke` (rust/Cargo.toml): same code, no optimiser. The nightly run
+# checks the image as shipped.
 ARG CARGO_PROFILE=release
 RUN cd rust && cargo build --profile "$CARGO_PROFILE" --locked --bin octipus --bin octipus-mcp \
     && cp "target/$CARGO_PROFILE/octipus" "target/$CARGO_PROFILE/octipus-mcp" /usr/local/bin/

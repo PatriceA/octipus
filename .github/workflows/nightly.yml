@@ -1,7 +1,7 @@
 name: Nightly
 
-# The long tests of docs/plans/heavy-testing.md. They need no Node: the browser
-# is driven from Rust.
+# The long tests of docs/plans/heavy-testing.md, and the only check of the image
+# as shipped: ci.yml builds it without the optimiser.
 on:
   schedule:
     - cron: '41 2 * * *'
@@ -69,7 +69,7 @@ jobs:
         run: cargo test --locked -p octipus --test it long_run -- --ignored --nocapture
 
   web-live:
-    name: Web app on the real backend
+    name: Shipped image (fresh install · web app)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -85,16 +85,33 @@ jobs:
       - name: Chromium
         uses: ./.github/actions/test-chromium
 
-      # Every round is a fresh install. The image is built once, as shipped.
+      # Builds the image the steps below use, with the release profile.
+      - name: Fresh install
+        run: rust/scripts/install-fresh.sh
+
+      - name: Setup Node (+ npm cache)
+        uses: ./.github/actions/node-setup
+
+      - name: Install root deps
+        run: npm ci
+
+      - name: Prepare Ubuntu package sources
+        uses: ./.github/actions/ubuntu-apt
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # Every round is a fresh install. The first also runs the tests in
+      # tests/web-live, which need Node.
       - name: Browser tests, three times
         run: |
           for round in 1 2 3; do
             echo "round $round"
             rust/scripts/web-live.sh
-            export OCTIPUS_SKIP_BUILD=1
+            export OCTIPUS_LIVE_RUST_ONLY=1
           done
         env:
-          OCTIPUS_LIVE_RUST_ONLY: 1
+          OCTIPUS_SKIP_BUILD: 1
           OCTIPUS_LIVE_NIGHTLY: 1
 
       - name: Upload what a failed browser test left

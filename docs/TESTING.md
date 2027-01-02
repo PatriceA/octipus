@@ -130,7 +130,9 @@ OCTIPUS_LIVE_RUST_ONLY=1 OCTIPUS_LIVE_NIGHTLY=1 rust/scripts/web-live.sh   # wit
 ```
 
 The tests named `nightly_*` take minutes, some restart the server, and pull requests
-skip them. The [nightly workflow](../.github/workflows/nightly.yml) runs them.
+skip them. The [nightly workflow](../.github/workflows/nightly.yml) runs them. It is
+also the only one that checks the image with the release profile; CI builds it without
+the optimiser.
 
 The Rust set uses the Chromium named in `OCTIPUS_TEST_CHROMIUM`, else the newest in
 Playwright's cache. `cargo test` and nextest skip it, because it needs the server the

@@ -175,9 +175,9 @@ jobs:
       - name: Fresh install
         run: rust/scripts/install-fresh.sh
         # The optimiser is over half of the backend build and this job checks
-        # the install, not speed. main still builds the image as shipped.
+        # the install, not speed. nightly.yml checks the image as shipped.
         env:
-          OCTIPUS_CARGO_PROFILE: ${{ github.event_name == 'pull_request' && 'smoke' || 'release' }}
+          OCTIPUS_CARGO_PROFILE: smoke
 
       # The browser tests against that image, with no answer invented. Node
       # only drives the browser; the image has none.
