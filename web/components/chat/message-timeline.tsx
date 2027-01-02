@@ -330,7 +330,12 @@ function AssistantMessageFrame({ name, appearance, own, state, animated, streami
   return <div className="chat-assistant-frame flex gap-3 py-1.5 group" data-role="assistant" data-streaming={streaming || undefined} data-testid={streaming ? 'companion-activity' : undefined}>
     <div className="chat-assistant-avatar shrink-0 mt-1"><CompanionAvatar own={own} appearance={appearance} state={state} animated={animated} /></div>
     <div className="flex flex-col gap-1 min-w-0 flex-1">
-      <span className="chat-assistant-name text-[11px] text-on-surface-variant">{name}</span>
+      <div className="chat-assistant-name flex max-w-[calc(100%-1.5rem)] items-center gap-2 text-[11px] text-on-surface-variant">
+        <span className="truncate">{name}</span>
+        {state === 'done' && <span className="chat-reply-arrived inline-flex shrink-0 items-center gap-1 text-xs text-primary">
+          <CheckCircle size={14} aria-hidden /> Reply received
+        </span>}
+      </div>
       {children}
     </div>
   </div>;

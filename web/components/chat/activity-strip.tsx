@@ -1,3 +1,4 @@
+import './activity-strip.css';
 import { memo, useState } from 'react';
 import { Activity, BellRing, Check, ChevronDown, CircleAlert, Clock, Square } from 'lucide-react';
 import { WorkspaceLink } from '@/components/desktop/session-link';
@@ -22,6 +23,7 @@ interface StripProps {
   sessionId: string;
   connected: boolean;
   loading: boolean;
+  statusMessage?: string | null;
   listening: boolean;
   activity?: SessionActivity;
   agents: ReadonlyMap<string, TrackedAgent>;
@@ -40,8 +42,9 @@ const started = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numer
 const disclosureSummary = 'flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-2 py-2.5 hover:bg-surface-container-low focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden';
 
 export const ChatActivityStrip = memo(function ChatActivityStrip({
-  sessionId, connected, loading, listening, activity, agents, requests, onReview, onShowActivity, watchMonitors, onShowMonitors,
+  sessionId, connected, loading, statusMessage, listening, activity, agents, requests, onReview, onShowActivity, watchMonitors, onShowMonitors,
 }: StripProps) {
+  const [paused, setPaused] = useState(false);
   const monitors = useSessionMonitors(sessionId, { enabled: watchMonitors, running: loading });
   const wake = monitorSummary(monitors.data ?? [], monitors.isError, monitors.dataUpdatedAt);
   const request = requests.find(item => item.sessionId === sessionId);
@@ -60,11 +63,26 @@ export const ChatActivityStrip = memo(function ChatActivityStrip({
   const names = [...new Set(working.map(agentName))];
   const shownNames = names.slice(0, 3).join(', ');
 
-  return <>{announcement}<section aria-label="Chat activity" className="@[54rem]/chat:order-1 @[54rem]/chat:pr-20 flex shrink-0 flex-wrap items-center gap-x-3 border-y border-outline-variant/30 px-4 py-1 text-xs">
-    {status && <span role="status" className="inline-flex min-w-0 items-center gap-1.5 text-on-surface-variant">
-      <Activity size={14} aria-hidden className="shrink-0 text-primary" />
-      <span>{status}{shownNames && ` · ${shownNames}${names.length > 3 ? ` +${names.length - 3}` : ''}`}</span>
-    </span>}
+  const running = status === 'Working' && !currentWait;
+  const tool = working.map(agent => agent.toolCalls.at(-1)).find(call => call?.title && !call.status);
+  const step = running && (tool?.title || statusMessage);
+  const Icon = request ? BellRing : phase === 'failed' ? CircleAlert : phase === 'stopped' ? Square : Activity;
+
+  return <>{announcement}<section aria-label="Chat activity" data-running={running || undefined}
+    className="chat-activity-strip @[54rem]/chat:order-1 @[54rem]/chat:pr-20 flex shrink-0 flex-wrap items-center gap-x-3 border-y border-outline-variant/30 px-4 py-1 text-xs">
+    {status && <div className={`flex min-w-0 items-center gap-2.5 text-on-surface-variant ${running ? 'flex-1' : ''}`}>
+      {running ? <button type="button" className="chat-work-signal" data-paused={paused || undefined}
+        onClick={() => setPaused(!paused)} aria-label={paused ? 'Resume work animation' : 'Pause work animation'}
+        title={paused ? 'Resume work animation' : 'Pause work animation'}>
+        <span /><span /><span /><span /><span />
+      </button> : <Icon size={16} aria-hidden className="shrink-0 text-primary" />}
+      <div className="min-w-0">
+        <span role="status" className={running ? 'block truncate text-sm font-semibold text-on-surface' : 'break-words'}>
+          {status}{shownNames && ` · ${shownNames}${names.length > 3 ? ` +${names.length - 3}` : ''}`}
+        </span>
+        {step && <p className="truncate text-sm" title={step}>{step}</p>}
+      </div>
+    </div>}
     {status && connected && <button type="button" className="min-h-8 shrink-0 text-primary hover:underline" onClick={onShowActivity}>View activity</button>}
     {request && <button type="button" className="min-h-8 shrink-0 font-medium text-primary underline" onClick={onReview}>Review request</button>}
     {wake && <button type="button" aria-haspopup="dialog" title="Open session monitors"
