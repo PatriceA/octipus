@@ -1525,17 +1525,22 @@ async fn work_plan(name: &str, ctx: &Ctx<'_>, cli: Option<String>) -> Result<Out
     // The row exists from the first message on; until then (or for a
     // session that is not the caller's) there is no plan.
     let Some(state) = read_plan(ctx.db, session, ctx.user).await? else {
-        return text(if status {
-            ""
-        } else {
-            "No plan yet — the session starts with your first message."
-        });
+        if status {
+            return Ok(Out {
+                text: String::new(),
+                data: Some(json!({"planMode": false})),
+            });
+        }
+        return text("No plan yet — the session starts with your first message.");
     };
     if status {
-        return text(if state.current.is_some() {
-            format_work_plan(&state, true)
-        } else {
-            String::new()
+        return Ok(Out {
+            text: if state.current.is_some() {
+                format_work_plan(&state, true)
+            } else {
+                String::new()
+            },
+            data: Some(json!({"planMode": crate::swarm_ext::plan_mode(ctx.db, session).await?})),
         });
     }
     if name == "work-plan" {
@@ -1675,10 +1680,28 @@ async fn plan(state: &crate::AppState, ctx: &Ctx<'_>) -> Result<Out, String> {
     .execute(ctx.db)
     .await
     .map_err(|e| e.to_string())?;
-    text(if on {
+    // The session's other clients show the mode too. They ask for the plan
+    // itself; the mode is set by now, also when the plan cannot be read.
+    let revision = read_plan(ctx.db, session, ctx.user)
+        .await
+        .ok()
+        .flatten()
+        .map_or(0, |plan| plan.revision);
+    ctx.gw.hub().publish_event(NewEvent::new(
+        "session.plan_updated",
+        "work-plan",
+        Some(ctx.user),
+        Some(session),
+        json!({"revision": revision}),
+    ));
+    let text = if on {
         "Plan mode ON — I will explore and propose, and change nothing. The file-writing tools are withheld, and any specialist I delegate to inherits the same restriction. A submitted plan is saved for review and does not turn this mode off."
     } else {
         "Plan mode OFF — write tools are available on a future turn. This does not approve the current plan or start implementation."
+    };
+    Ok(Out {
+        text: text.into(),
+        data: Some(json!({"planMode": on})),
     })
 }
 

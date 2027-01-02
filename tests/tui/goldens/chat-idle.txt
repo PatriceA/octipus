@@ -25,7 +25,7 @@
 24|[active] Check rendering
 25|[pending] Verify
 26|/plan-hide · /plan-feedback <change>
-27|● Octipus  connected  @tester  · project
+27|● Octipus  connected  @tester  · project  / commands
 
 --- styles
 00|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -55,7 +55,7 @@
 24|ffffffffffffffffffffffff
 25|ffffffffffffffff
 26|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-27|gbhhhhhhhbbaaaaaaaaabbgggggggbbfffffffff
+27|gbhhhhhhhbbaaaaaaaaabbgggggggbbfffffffffbbaaaaaaaaaa
 
 --- legend
 a = fg #a6babd bg default

@@ -53,6 +53,14 @@ describe('StatusBar', () => {
     expect(strip(bar.render(80)[0])).not.toContain('[Full]');
   });
 
+  test('the hint is at the end of the row, and goes first when the row is full', () => {
+    const bar = new StatusBar();
+    bar.setModel('some-model'); bar.setHint('/ commands');
+    expect(strip(bar.render(80)[0])).toMatch(/some-model {2}\/ commands$/);
+    const full = visibleWidth(bar.render(80)[0]);
+    expect(strip(bar.render(full - 1)[0])).toMatch(/some-model$/);
+  });
+
   test('renders cumulative stats when non-zero', () => {
     const bar = new StatusBar();
     bar.setStats({ tokens: 1234, cost: 0.05, turns: 3 });

@@ -59,6 +59,7 @@ export class ChatSessionPresenter {
     this.status.setStats(this.cumulative); this.status.setContext(null);
     this.activeAgentModel = undefined; this.status.setModel(null);
     this.lastPlanSummary = null; this.status.setPlan(null); this.status.setPlanDetails(null);
+    this.status.setMode(null);
   }
   handleEvent(event: AgentSessionEvent, turn: TurnContext = {}): boolean {
     switch (event.kind) {
@@ -71,6 +72,7 @@ export class ChatSessionPresenter {
           this.refreshingPlan = false;
           this.lastPlanSummary = 'Unavailable · connection lost';
           this.status.setPlan(this.lastPlanSummary);
+          this.status.setMode(null); // unknown until asked again, maybe by another user
           this.clearStream(); this.activity.setThinking(null); this.activity.setTool(null);
         }
         this.connected = event.status === 'connected';
@@ -80,6 +82,11 @@ export class ChatSessionPresenter {
         this.adapter.sendCommand('work-plan-status');
         return true;
       case 'command.result':
+        if (event.name === 'work-plan-status' || event.name === 'plan') {
+          // A command that failed says nothing about the mode.
+          const { planMode } = (event.data ?? {}) as { planMode?: unknown };
+          if (typeof planMode === 'boolean') { this.status.setMode(planMode ? 'plan mode' : null); this.tui.requestRender(); }
+        }
         if (event.name === 'work-plan-status') {
           const summary = typeof event.result === 'string' ? event.result : '';
           const plan = event.error ? 'Unavailable' : summary || null;

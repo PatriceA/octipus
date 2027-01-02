@@ -14,9 +14,10 @@ function mount() {
   const tui = { requestRender: vi.fn() } as unknown as TUI;
   const messages = new MessagesPane({ maxVisible: 40 });
   const adapter = { sendCommand: vi.fn(() => true) } as unknown as GatewayAdapter;
-  const presenter = new ChatSessionPresenter(tui, adapter, messages, new StatusBar(), new ActivityLine(tui), new SubagentPanel(),
+  const status = new StatusBar();
+  const presenter = new ChatSessionPresenter(tui, adapter, messages, status, new ActivityLine(tui), new SubagentPanel(),
     (role, text) => messages.push({ role, content: text, timestamp: new Date() }));
-  return { presenter, messages };
+  return { presenter, messages, status };
 }
 
 /** One delta of a long Markdown reply, as a model streams it. */
@@ -77,5 +78,26 @@ test('the ids kept to drop repeated progress messages are capped, and a recent r
   const before = messages.size().kept;
   presenter.handleEvent({ kind: 'message', role: 'assistant', content: 'progress again', messageId: `m${SEEN_MESSAGE_IDS_KEPT * 5 - 1}`, progress: true });
   expect(messages.size().kept).toBe(before);
+  presenter.dispose();
+});
+
+test('plan mode is shown from the command, from the session opened, and not in the next session', () => {
+  const { presenter, status } = mount();
+  const shown = () => status.render(120).join('\n').includes('[plan mode]');
+  const result = (name: string, data?: unknown, error?: string) => presenter.handleEvent({ kind: 'command.result', name, result: null, data, error });
+  expect(result('plan', { planMode: true })).toBe(false); // its text still goes to the transcript
+  expect(shown()).toBe(true);
+  result('work-plan-status', undefined, 'Session not found'); // these two say nothing about the mode
+  result('plan');
+  expect(shown()).toBe(true);
+  result('plan', { planMode: false });
+  expect(shown()).toBe(false);
+  result('work-plan-status', { planMode: true });
+  expect(shown()).toBe(true);
+  presenter.reset();
+  expect(shown()).toBe(false);
+  result('plan', { planMode: true });
+  presenter.handleEvent({ kind: 'status', status: 'disconnected' });
+  expect(shown()).toBe(false);
   presenter.dispose();
 });

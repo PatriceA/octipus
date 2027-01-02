@@ -415,6 +415,7 @@ export class OctipusTuiApp {
     });
 
     this.status.setUser(readCliSession()?.username ?? null);
+    this.status.setHint('/ commands');
     this.welcome();
     this.showState();
     this.adapter.on((event) => this.handleEvent(event));
@@ -1526,6 +1527,7 @@ export class OctipusTuiApp {
           if (!event.error && Array.isArray(event.data)) {
             this.sessionBeforeResume = null;
             this.renderHistory(event.data);
+            this.adapter.sendCommand('work-plan-status');
             if (this.folder.of(this.sessionId) === undefined) void this.learnFolder();
             return;
           }
@@ -1537,6 +1539,7 @@ export class OctipusTuiApp {
           this.sessionId = fallback;
           this.sessionUsed = this.folder.hasStarted(fallback);
           this.showFolder();
+          this.adapter.sendCommand('work-plan-status');
           return;
         }
         const cancelled = this.cancelledLists.indexOf(event.name as 'sessions' | 'skills' | 'model');
@@ -1780,6 +1783,11 @@ export class OctipusTuiApp {
     }
     if (this.sessionId !== from) return; // switched sessions while uploading
     this.sessionId = prepared.sessionId;
+    if (prepared.sessionId !== from) {
+      // The upload made a session, which is not in the mode of the one before.
+      this.status.setMode(null);
+      this.adapter.sendCommand('work-plan-status');
+    }
     const level = files[0]?.level;
     const refs = prepared.uploaded.map(file => ({ path: file.path, ...(level && { protectionLevel: level }) }));
     // The upload may have made the session; it takes its folder from the first message all the same.

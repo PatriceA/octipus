@@ -4,7 +4,7 @@
  * to several rows (`setMaxRows` caps them); the chat frame puts them at
  * the bottom of the screen, the editor at the top.
  */
-import { type Component, truncateToWidth, wrapTextWithAnsi, displayLine, displayText } from '@/tui-kit';
+import { type Component, truncateToWidth, wrapTextWithAnsi, displayLine, displayText, visibleWidth } from '@/tui-kit';
 import type { ConnectionStatus } from '@/client/gateway-client';
 import { chalk, getPalette } from '../theme/defaults';
 import { getGlyphs } from '../theme/glyphs';
@@ -28,6 +28,7 @@ export class StatusBar implements Component {
   private user: string | null = null;
   private model: string | null = null;
   private mode: string | null = null;
+  private hint: string | null = null;
   private plan: string | null = null;
   private planDetails: string | null = null;
   setPlanDetails(text: string | null): void { this.planDetails = text === null ? null : displayText(text); }
@@ -46,10 +47,10 @@ export class StatusBar implements Component {
    *  activity line that used to carry it disappears with the turn, so which
    *  model answered was only visible while it was still answering. */
   setModel(model: string | null): void { this.model = model === null ? null : displayLine(model); }
-  /** Free-form status segment; null hides it. Not wired to anything today —
-   *  the run-mode badge it used to carry named a routing hop that no longer
-   *  exists, and derived the prompt tier from a second, divergent threshold. */
+  /** What the session may do when that is not the normal: `plan mode`. Null hides it. */
   setMode(mode: string | null): void { this.mode = mode; }
+  /** Dim reminder at the end of the row, only where all of it fits. */
+  setHint(hint: string | null): void { this.hint = hint; }
 
   invalidate(): void { /* no cached state */ }
 
@@ -62,7 +63,7 @@ export class StatusBar implements Component {
         : chalk.hex(palette.error)('●');
     const title = chalk.bold.hex(palette.accent)('Octipus');
     const parts: string[] = [`${dot} ${title}`, chalk.hex(palette.dim)(this.status)];
-    if (this.mode) parts.push(chalk.hex(palette.accent)(`[${this.mode}]`));
+    if (this.mode) parts.push(chalk.hex(palette.warn)(`[${this.mode}]`));
     // Whose account this terminal is acting as. `local` is not a user: it
     // reaches no personal memories, vault secrets or account settings, so the
     // difference has to be visible without asking.
@@ -97,6 +98,8 @@ export class StatusBar implements Component {
     // Last on the line on purpose: a narrow terminal truncates from the right,
     // and a long slug must not push the context-fill warning off the edge.
     if (this.model) parts.push(chalk.hex(palette.dim)(this.model));
+    const hint = this.hint ? chalk.hex(palette.dim)(this.hint) : null;
+    if (hint && visibleWidth([...parts, hint].join('  ')) <= width) parts.push(hint);
     const planLine = this.plan ? [truncateToWidth(chalk.hex(palette.accent)(`Plan · ${this.plan}`), width)] : [];
     if (this.planDetails) {
       const source = this.planDetails.split('\n');

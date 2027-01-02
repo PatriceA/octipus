@@ -353,14 +353,34 @@ async fn admission_wait(
     crate::companion_supervisor::maintenance::reserve(state, tx, host, id).await
 }
 
-/// Leave plan mode only at the head of the target conversation's queue.
-fn start_approved_plan(
-    db: PgPool,
-    id: String,
-    token: String,
-) -> octipus_agent::service::BeforeStart {
+/// Tells the clients of `session` to ask for its plan and mode again.
+fn plan_changed(state: &Arc<AppState>, user: &str, session: &str) -> Arc<dyn Fn() + Send + Sync> {
+    let (state, user, session) = (Arc::downgrade(state), user.to_owned(), session.to_owned());
     Arc::new(move || {
-        let (db, id, token) = (db.clone(), id.clone(), token.clone());
+        if let Some(state) = state.upgrade() {
+            crate::routes::sessions::publish(
+                &state,
+                "session.plan_updated",
+                "companion",
+                &user,
+                &session,
+                serde_json::json!({}),
+            );
+        }
+    })
+}
+
+/// Leave plan mode only at the head of the target conversation's queue.
+/// `left` tells the conversation's clients, which show the mode.
+fn start_approved_plan(
+    left: Arc<dyn Fn() + Send + Sync>,
+    db: &PgPool,
+    id: &str,
+    token: &str,
+) -> octipus_agent::service::BeforeStart {
+    let (db, id, token) = (db.clone(), id.to_owned(), token.to_owned());
+    Arc::new(move || {
+        let (left, db, id, token) = (left.clone(), db.clone(), id.clone(), token.clone());
         Box::pin(async move {
             let updated = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "UPDATE sessions s SET context = coalesce(s.context, '{{}}'::jsonb) || '{{\"planMode\":false}}'::jsonb,
@@ -390,6 +410,7 @@ fn start_approved_plan(
                         .to_owned(),
                 );
             }
+            left();
             Ok(())
         })
     })
@@ -450,7 +471,7 @@ async fn carry_protection(db: &PgPool, id: &str) -> Result<(), sqlx::Error> {
 
 /// `run`: re-authorize, carry the goal's protection into the session, run
 /// the turn, then save the receipt under the lease.
-async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
+async fn run(state: &Arc<AppState>, db: &PgPool, id: &str, token: &str) -> Result<(), sqlx::Error> {
     let Some(ClaimedAction {
         session,
         message,
@@ -486,11 +507,8 @@ async fn run(state: &AppState, db: &PgPool, id: &str, token: &str) -> Result<(),
     let text = if briefing {
         message
     } else if let Some(quote) = plan_approval {
-        internal.before_start = Some(start_approved_plan(
-            db.clone(),
-            id.to_owned(),
-            token.to_owned(),
-        ));
+        let left = plan_changed(state, &user, &session);
+        internal.before_start = Some(start_approved_plan(left, db, id, token));
         format!(
             "{DELEGATED_HEADER}\n\nCompanion verified that the owner asked to start implementation of the current saved work plan. The exact owner instruction was {quote:?}. Continue that plan within its original scope. Individual tool and pipeline approvals still apply."
         )

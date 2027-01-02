@@ -18,4 +18,9 @@ describe.skipIf(process.platform === 'win32')('plan status in a real terminal', 
     while (fetches() === before && Date.now() - start < 3000) await new Promise(resolve => setTimeout(resolve, 30));
     expect(fetches()).toBe(before + 1);
   }, 20_000);
+
+  test('a session in plan mode says so when it is opened', async () => {
+    tui = await TuiHarness.start('src/tui-pi/index.ts', 90, 24, [], { commandResults: { 'work-plan-status': { result: null, data: { planMode: true } } } });
+    await tui.waitFor('[plan mode]');
+  });
 });

@@ -95,6 +95,7 @@ test('/sessions then /resume <n> re-points the session and replays its transcrip
   expect(gateway.sendCommand).toHaveBeenLastCalledWith('history');
   gateway.listener({ kind: 'command.result', name: 'history', result: '…',
     data: [{ role: 'user', content: 'hello there', at: '2026-01-01T00:00:00Z' }, { role: 'assistant', content: 'hi back', at: '2026-01-01T00:00:01Z' }] });
+  expect(gateway.sendCommand).toHaveBeenLastCalledWith('work-plan-status'); // its plan and mode
   const text = t.text();
   expect(text).toContain('hello there');
   expect(text).toContain('hi back');
@@ -108,6 +109,7 @@ test('a refused /resume rolls the session back so the next message does not go a
   t.submit('/resume 11111111-2222-4333-8444-555555555555');
   expect(gateway.getSessionId()).toBe('11111111-2222-4333-8444-555555555555');
   gateway.listener({ kind: 'command.result', name: 'history', result: null, error: 'Session not found' });
+  expect(gateway.sendCommand).toHaveBeenLastCalledWith('work-plan-status'); // of the session it stays in
   expect(gateway.getSessionId()).toBe(before);
   expect(t.text()).toContain('Could not open session 11111111: Session not found');
   t.submit('hello again');
@@ -215,6 +217,7 @@ test('clipboard image is acknowledged with a placeholder, uploaded, and the turn
   await vi.waitFor(() => expect(t.text()).toContain('[image1] received: clipboard.png'));
   t.submit('What is in [image1]?');
   await vi.waitFor(() => expect(gateway.uploadAttachments).toHaveBeenCalled());
+  await vi.waitFor(() => expect(gateway.sendCommand).toHaveBeenLastCalledWith('work-plan-status')); // of the session the upload made
   expect(gateway.uploadAttachments).toHaveBeenCalledWith(expect.any(String), [{ name: 'clipboard.png', mimeType: 'image/png', data: 'aW1hZ2U=' }], 'What is in [image1]?');
   await vi.waitFor(() => expect(gateway.sendChat).toHaveBeenCalledWith('created-session',
     'What is in [image1]?', undefined, [{ path: '.octipus/attachments/a/clipboard.png' }], undefined, expect.any(String)));

@@ -51,7 +51,9 @@ The pi TUI uses the same session plan and feedback records:
 - `/work-plan` displays the full current plan, evidence, and feedback in the
   conversation.
 - `/plan-feedback <change>` saves feedback as pending for the root agent.
-- `/plan on` and `/plan off` retain their existing planning-mode behaviour.
+- `/plan on` and `/plan off` retain their existing planning-mode behaviour. While
+  plan mode is on, the status bar shows `[plan mode]`, also after the session is
+  reopened or the mode is changed in another client.
 - `/stop` retains its existing cancellation behaviour; plans do not add
   checkpointed pause/resume.
 

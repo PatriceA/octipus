@@ -907,6 +907,9 @@ async fn commands_answer_with_node_texts() {
 
     let r = command(&mut admin, json!({"name": "plan", "args": {"m": "on"}})).await;
     assert!(result(&r).starts_with("Plan mode ON"));
+    assert_eq!(r["data"], json!({"planMode": true}));
+    let r = command(&mut admin, json!({"name": "work-plan-status"})).await;
+    assert_eq!(r["data"], json!({"planMode": true}));
     let r = command(&mut admin, json!({"name": "plan"})).await;
     assert!(result(&r).starts_with("Plan mode OFF"));
     let on: bool = sqlx::query_scalar(
@@ -1035,6 +1038,17 @@ async fn model_command_sets_the_override_turns_read() {
             .await
             .unwrap();
     assert_eq!(kept, "Mine");
+
+    // So is plan mode, which said ON and kept nothing.
+    let unsent = "88888888-8888-4888-8888-888888888888";
+    let r = command(
+        &mut ws,
+        json!({"name": "plan", "sessionId": unsent, "args": {"m": "on"}}),
+    )
+    .await;
+    assert!(result(&r).starts_with("Plan mode ON"), "{r}");
+    let r = command(&mut ws, json!({"name": "work-plan-status"})).await;
+    assert_eq!(r["data"], json!({"planMode": true}));
     pool.close().await;
 }
 
