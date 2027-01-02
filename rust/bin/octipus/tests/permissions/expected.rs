@@ -179,27 +179,11 @@ pub const UNPROVEN: &[(&str, &str)] = &[
         "the entry belongs to a document, which goes as a whole",
     ),
     (
-        "DELETE /api/cases/{id}/links/",
-        "the owner's own change replaced the link",
-    ),
-    (
         "DELETE /api/record-types/{id}/form-links/",
         "the owner's own change replaced the link",
     ),
-    (
-        "DELETE /api/tasks/{id}/notes/",
-        "the owner's own change replaced the link",
-    ),
-    (
-        "DELETE /api/me/group-channels/{id}/bind",
-        "the owner's own change removed the channel",
-    ),
     ("DELETE /api/agents/{id}", "nothing runs"),
     ("POST /api/agents/{id}/", "nothing runs"),
-    (
-        "DELETE /api/hooks/{id}",
-        "gone with the scheduled task before it",
-    ),
     ("DELETE /api/pipelines/", "the admin removed it before"),
     (
         "POST /api/skills/proposals/",
