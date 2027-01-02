@@ -7400,10 +7400,7 @@
       "fact_type",
       "quote"
      ]
-    },
-    "requires": [
-     "embedding"
-    ]
+    }
    },
    {
     "name": "exit_plan_mode",
@@ -8587,10 +8584,7 @@
       "fact_type",
       "quote"
      ]
-    },
-    "requires": [
-     "embedding"
-    ]
+    }
    },
    {
     "name": "reflect",

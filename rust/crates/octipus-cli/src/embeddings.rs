@@ -19,7 +19,7 @@ pub async fn check_embedding_drift(db: &PgPool) -> Result<(String, bool), sqlx::
     let mut drifted = false;
     for table in ["embeddings", "memories"] {
         let versions: Vec<(String, i32)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT embedding_version, count(*)::int AS count FROM {table} \
+            "SELECT embedding_version, count(*)::int AS count FROM {table} WHERE embedding IS NOT NULL \
              GROUP BY embedding_version ORDER BY count DESC"
         )))
         .fetch_all(db)

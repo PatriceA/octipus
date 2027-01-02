@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Single-model memory
+
+- Personal chats can save owner-quoted facts and find them by keyword with no embedding provider. The same Memory page and undo history apply. Protected source material stays in its original conversation on this path.
+
 ### Smaller models
 
 - The main agent has the tools for notes and for saving a skill at hand, instead of looking them up first. The prompt names the everyday calls with their arguments, and `list_tools` lists argument names.

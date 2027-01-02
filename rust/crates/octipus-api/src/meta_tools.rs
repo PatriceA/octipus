@@ -204,6 +204,20 @@ pub(crate) async fn remember_this(caller: &Caller, args: &Value) -> Value {
     }
 }
 
+/// A personal fact may appear in a later session with a different provider.
+/// Do not downgrade protected source material to a portable text fact.
+pub(crate) async fn text_memory_allowed(
+    db: &PgPool,
+    session: &str,
+    user: &str,
+) -> Result<bool, sqlx::Error> {
+    if crate::protection_policy::level_of(db, &Content::of_session(session)).await > 1 {
+        return Ok(false);
+    }
+    sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE id::text=$1 AND user_id::text=$2 AND coalesce(protection_level,1)<=1)")
+        .bind(session).bind(user).fetch_one(db).await
+}
+
 async fn remember(
     state: &Arc<AppState>,
     db: &PgPool,
@@ -214,6 +228,26 @@ async fn remember(
     args: &Value,
 ) -> Result<Option<Value>, Value> {
     let failed = |e: &dyn std::fmt::Display| json!({ "stored": false, "reason": e.to_string() });
+    if !matches!(
+        fact_type,
+        "preference" | "profile" | "relationship" | "skill_observation" | "workflow_note"
+    ) || fact.chars().count() > 500
+        || octipus_memory::quote_basis::quote_looks_secret(fact)
+    {
+        return Err(json!({"stored":false,"reason":"invalid or sensitive fact"}));
+    }
+    if crate::learning::session_audience(db, &caller.session_id)
+        .await
+        .map_err(|e| failed(&e))?
+        .personal_memory_off()
+        || crate::learning::holds_guest_rows(db, &caller.session_id)
+            .await
+            .map_err(|e| failed(&e))?
+    {
+        return Err(
+            json!({"stored":false,"reason":"personal memory requires a private owner conversation"}),
+        );
+    }
     let owner = load_recent_owner_messages(db, &caller.user_id, &caller.session_id, None)
         .await
         .map_err(|e| failed(&e))?;
@@ -237,46 +271,63 @@ async fn remember(
         quote: None,
         source_message_ids: Vec::new(),
     };
-    let outcomes = judge_and_apply(
-        db,
-        &Models {
-            state: Arc::clone(state),
-            session: caller.session_id.clone(),
-            workspace: caller.workspace_id.clone(),
-        },
-        octipus_agent::prompt::SECURITY_PREAMBLE,
-        vec![Verified {
-            candidate,
-            basis,
-            status: "stated",
-        }],
-        &JudgeContext {
-            // One fact: what kept it from being judged is the answer, and it
-            // may be told again.
-            fail_on_error: true,
-            user_id: caller.user_id.clone(),
-            workspace_id: caller.workspace_id.clone(),
-            model_workspace_id: caller.workspace_id.clone(),
-            agent_scope: None,
-        },
-    )
-    .await
+    let candidates = vec![Verified {
+        candidate,
+        basis,
+        status: "stated",
+    }];
+    let ctx = JudgeContext {
+        fail_on_error: true,
+        user_id: caller.user_id.clone(),
+        workspace_id: caller.workspace_id.clone(),
+        model_workspace_id: caller.workspace_id.clone(),
+        agent_scope: None,
+    };
+    let outcomes = if crate::routes::knowledge::embedding_on(db)
+        .await
+        .map_err(|e| failed(&e))?
+    {
+        judge_and_apply(
+            db,
+            &Models {
+                state: Arc::clone(state),
+                session: caller.session_id.clone(),
+                workspace: caller.workspace_id.clone(),
+            },
+            octipus_agent::prompt::SECURITY_PREAMBLE,
+            candidates,
+            &ctx,
+        )
+        .await
+    } else {
+        if !text_memory_allowed(db, &caller.session_id, &caller.user_id)
+            .await
+            .map_err(|e| failed(&e))?
+        {
+            return Err(
+                json!({"stored":false,"reason":"protected content stays in this conversation"}),
+            );
+        }
+        octipus_memory::judge::store_text(db, candidates, &ctx).await
+    }
     .map_err(|e| failed(&e))?;
     crate::self_changes::record_memory(db, &caller.user_id, &caller.session_id, &outcomes).await;
-    Ok(outcomes.into_iter().next().map(|o| {
-        let action = match o.action {
-            JudgeAction::Add => "ADD",
-            JudgeAction::Update => "UPDATE",
-            JudgeAction::Delete => "DELETE",
-            JudgeAction::Noop => "NOOP",
-        };
-        json!({
-            "stored": o.action != JudgeAction::Noop,
-            "action": action,
-            "memory_id": o.memory_id,
-            "fact": o.candidate.candidate.content,
-        })
-    }))
+    Ok(outcomes.first().map(receipt))
+}
+
+fn receipt(o: &octipus_memory::judge::JudgeOutcome) -> Value {
+    let action = match o.action {
+        JudgeAction::Add => "ADD",
+        JudgeAction::Update => "UPDATE",
+        JudgeAction::Delete => "DELETE",
+        JudgeAction::Noop => "NOOP",
+    };
+    json!({
+        "stored": o.action != JudgeAction::Noop,
+        "action": action,
+        "memory_id": o.memory_id,
+        "fact": o.candidate.candidate.content,
+    })
 }
 
 /// `retrieveForContext` + `renderMemoriesBlock`: the long-term memory block

@@ -307,7 +307,7 @@ fn names_calls(messages: &mut [Value]) {
         );
     }
     for (label, chars, tokens) in [
-        ("general role prompt (lite)", 361, 90),
+        ("general role prompt (lite)", 361 + 68, 90 + 17),
         ("list_tools", 27, 7),
     ] {
         let section = c["sections"]
@@ -319,6 +319,25 @@ fn names_calls(messages: &mut [Value]) {
         more(&mut section["chars"], chars);
         more(&mut section["tokens"], tokens);
     }
+    // Text memory makes remember_this visible. Its schema pushes list_tools
+    // out of the largest ten into the grouped remainder.
+    more(&mut c["toolCount"], 1);
+    let sections = c["sections"].as_array_mut().unwrap();
+    let at = sections
+        .iter()
+        .position(|v| v["label"] == "run_test_container")
+        .unwrap();
+    sections.insert(at,json!({"category":"tools","tier":"tools","label":"remember_this","chars":1645,"tokens":412}));
+    sections.retain(|v| v["label"] != "list_tools");
+    let rest = sections
+        .iter_mut()
+        .find(|v| v["label"] == "6 more tools")
+        .unwrap();
+    rest["label"] = json!("7 more tools");
+    rest["note"] = json!(format!("list_tools, {}", rest["note"].as_str().unwrap()));
+    rest["count"] = json!(7);
+    rest["chars"] = json!(2949);
+    rest["tokens"] = json!(738);
 }
 
 #[tokio::test]

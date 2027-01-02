@@ -212,7 +212,7 @@ fn select_distance(vec: String) -> QueryBuilder<Postgres> {
     qb.push(COLUMNS)
         .push(", embedding <=> ")
         .push_bind(vec)
-        .push("::vector AS distance FROM memories WHERE ");
+        .push("::vector AS distance FROM memories WHERE embedding IS NOT NULL AND ");
     qb
 }
 
@@ -308,6 +308,14 @@ pub fn record_access(db: &PgPool, ids: Vec<String>) {
 async fn insert(conn: &mut sqlx::PgConnection, r: &NewMemoryRecord) -> Result<MemoryRecord, Error> {
     let vec = vector_literal(&r.embedding)?
         .ok_or_else(|| Error::InvalidVector("memories: embedding is empty".to_owned()))?;
+    insert_row(conn, r, Some(vec)).await
+}
+
+async fn insert_row(
+    conn: &mut sqlx::PgConnection,
+    r: &NewMemoryRecord,
+    vec: Option<String>,
+) -> Result<MemoryRecord, Error> {
     let sql = format!(
         "INSERT INTO memories (user_id, workspace_id, agent_scope, fact_type, content, embedding, embedding_version,
              source_message_id, source_quote, kind, status, expires_at, confidence, valid_until)
@@ -332,6 +340,94 @@ async fn insert(conn: &mut sqlx::PgConnection, r: &NewMemoryRecord) -> Result<Me
         .bind(&r.valid_until)
         .fetch_one(conn)
         .await?)
+}
+
+/// Serialize competing active-turn and checkpoint writes for this owner.
+/// A replay of the same evidence must not resurrect a retired fact.
+pub(crate) async fn insert_once(db: &PgPool, r: &NewMemoryRecord) -> Result<Option<String>, Error> {
+    let mut tx = db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1::uuid FOR UPDATE")
+        .bind(&r.user_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let text = r.embedding.is_empty();
+    // Text writes are always grounded in a live message. Serialize with
+    // session clear and source deletion before accepting it for future turns.
+    if text && sqlx::query("SELECT m.id FROM messages m JOIN sessions s ON s.id=m.session_id
+        WHERE m.id=$1::uuid AND s.user_id=$2::uuid AND coalesce(s.protection_level,1)<=1
+          AND (m.metadata->>'sessionGeneration'=coalesce(s.context->>'conversationGeneration',s.context->>'clearedAt','')
+            OR (m.metadata->>'sessionGeneration' IS NULL AND (s.context->>'clearedAt' IS NULL OR m.created_at>(s.context->>'clearedAt')::timestamptz)))
+        FOR SHARE OF s,m")
+        .bind(&r.source_message_id).bind(&r.user_id).fetch_optional(&mut *tx).await?.is_none(){
+        return Ok(None);
+    }
+    let sql = format!(
+        "SELECT content FROM memories
+        WHERE user_id=$1::uuid AND workspace_id IS NOT DISTINCT FROM $2::uuid
+          AND agent_scope IS NOT DISTINCT FROM $3
+          AND ($5 OR embedding IS NULL)
+          AND (source_message_id=$4::uuid OR (({LIVE}) AND fact_type=$6
+          AND kind IS NOT DISTINCT FROM $7 AND expires_at IS NOT DISTINCT FROM $8::timestamptz))"
+    );
+    let existing: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(&r.user_id)
+        .bind(&r.workspace_id)
+        .bind(&r.agent_scope)
+        .bind(&r.source_message_id)
+        .bind(text)
+        .bind(&r.fact_type)
+        .bind(&r.kind)
+        .bind(&r.expires_at)
+        .fetch_all(&mut *tx)
+        .await?;
+    let key = crate::quote_basis::fact_key(&r.content);
+    let exists = existing
+        .iter()
+        .any(|c| crate::quote_basis::fact_key(c) == key);
+    let id = if exists {
+        None
+    } else {
+        Some(
+            insert_row(&mut tx, r, vector_literal(&r.embedding)?)
+                .await?
+                .id,
+        )
+    };
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Rank lexical matches outside the standing window, including facts created
+/// before a vector provider was installed. Preserve the vector-only ranking
+/// when that provider returned results and no text-only fact matched.
+pub(crate) async fn matching_text(
+    db: &PgPool,
+    scope: &MemoryAccessScope,
+    query: &str,
+    unindexed_only: bool,
+    limit: i64,
+) -> Result<Vec<MemoryRecord>, Error> {
+    let terms: Vec<_> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| s.chars().count() >= 3 && s.len() <= 100)
+        .take(32)
+        .map(str::to_lowercase)
+        .collect();
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut qb = QueryBuilder::new("SELECT ");
+    qb.push(COLUMNS).push(" FROM memories CROSS JOIN LATERAL
+        (SELECT count(DISTINCT term) AS hits FROM unnest(")
+        .push_bind(terms)
+        .push("::text[]) term WHERE term=ANY(regexp_split_to_array(lower(content), '[^[:alnum:]]+'))) matches WHERE hits>0 AND ");
+    push_scope(&mut qb, scope);
+    if unindexed_only {
+        qb.push(" AND embedding IS NULL");
+    }
+    qb.push(" ORDER BY hits DESC, updated_at DESC, id DESC LIMIT ")
+        .push_bind(limit);
+    Ok(qb.build_query_as().fetch_all(db).await?)
 }
 
 /// `addNew`: insert a fresh fact. Returns the row without its embedding
