@@ -50,7 +50,7 @@ export function AppearanceEditor({ saved = DEFAULT_COMPANION_APPEARANCE, name, o
   return (
     <section className="rounded-xl term-frame p-5" aria-labelledby="companion-appearance-title">
       <h2 id="companion-appearance-title" className="mb-2 section-label">Your companion’s look</h2>
-      <p className="text-xs text-on-surface-variant">Choose a shape and color for {name}.</p>
+      <p className="text-xs text-on-surface-variant">Choose a shape and color for {name} in shared conversations. Choose your device character in Settings → Appearance.</p>
       <div className="my-5 flex flex-col items-center gap-3 rounded-lg bg-companion-paper text-on-companion-paper p-4" data-testid="appearance-preview">
         <CompanionAvatar own character="account" appearance={draft} size={180} state={state} animated={!paused} followPointer />
         <span className="text-sm font-medium">{name}</span>

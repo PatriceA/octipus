@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { ArrowDown, Maximize2, Send, X } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { CHAT_MESSAGE_MAX_CHARS } from '../../../src/shared/chat-gateway';
 import type { WorkspaceRun } from '../../../src/shared/workspace-desk';
 import { useCompanionChat } from '@/hooks/useCompanionChat';
@@ -52,7 +52,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     enabled: false,
   });
   const { conversation, messages, text, setText, sending: busy, restarting, unsent, stillRunning, error, send, retry } = useCompanionConversation({
-    workspaceId, sessionId: id, active: open, limit: 12, separateDraft: showRequest,
+    workspaceId, sessionId: id, active: open, limit: 40, separateDraft: showRequest,
   });
 
   const sessions = updates ? snapshot.data?.sessions ?? [] : [];
@@ -61,10 +61,38 @@ function Companion({ workspaceId }: { workspaceId: string }) {
   const motion = blockers.length ? 'waiting' : busy ? 'working' : open ? 'listening' : working.length ? 'working' : 'idle';
   const current = offset ?? position;
 
-  useEffect(() => {
+  const history = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [away, setAway] = useState(false);
+
+  function latest() {
+    const log = history.current;
+    if (log) log.scrollTop = log.scrollHeight;
+    follow.current = true;
+    setAway(false);
+  }
+
+  useLayoutEffect(() => {
     if (open && !dialog.current?.open) dialog.current?.showModal();
     else if (!open && dialog.current?.open) dialog.current.close();
   }, [open]);
+
+  useLayoutEffect(() => {
+    follow.current = true;
+  }, [open, id]);
+
+  // Follow replies only while reading at the bottom. Polling should never
+  // take the reader away from a previous answer.
+  useLayoutEffect(() => {
+    const log = history.current;
+    if (!open || !log) return;
+    if (follow.current) log.scrollTop = log.scrollHeight;
+    const resize = new ResizeObserver(() => {
+      if (follow.current) log.scrollTop = log.scrollHeight;
+    });
+    resize.observe(log);
+    return () => resize.disconnect();
+  }, [open, id, messages, unsent, stillRunning]);
 
   function relative(dx: number, dy: number, start: CompanionPosition) {
     const rect = railRef.current?.getBoundingClientRect();
@@ -107,16 +135,23 @@ function Companion({ workspaceId }: { workspaceId: string }) {
     </div>
     <dialog ref={dialog} onClose={() => setOpen(false)} aria-labelledby="desktop-companion-title" className="desktop-companion-dialog"
       onClick={event => { if (event.target === event.currentTarget) setOpen(false); }}>
-      <div className="space-y-4 p-4">
+      <div className={id ? 'companion-reader' : 'p-4 space-y-3'}>
+        <header className="companion-reader-header">
         <div className="flex items-center justify-between gap-2">
           <div className="desktop-companion-title">
-            <CompanionAvatar appearance={persona?.appearance} own state={motion} size={36} />
+            <CompanionAvatar appearance={persona?.appearance} own state={motion} animated={animate} size={40} />
             <div>
               <h2 id="desktop-companion-title" className="font-semibold">Octipus companion</h2>
               {persona?.name && persona.name !== 'Octipus' && <p className="text-xs text-on-surface-variant">{persona.name}</p>}
             </div>
           </div>
+          <div className="flex items-center gap-2">
+            {id && <SessionLink className="flex items-center gap-2 rounded-lg p-2 text-sm text-primary hover:bg-surface-container-high"
+              aria-label="Open full chat" title="Open full chat" href={`/chat?session=${encodeURIComponent(id)}`} onClick={() => setOpen(false)}>
+              <Maximize2 size={16} aria-hidden /><span className="hidden sm:inline">Open full chat</span>
+            </SessionLink>}
           <button type="button" aria-label="Close companion" className="rounded-lg p-2 hover:bg-surface-container-high" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
+          </div>
         </div>
         {updates && snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
         {blockers.length > 0 && <section aria-label="Sessions needing attention" className="space-y-1">
@@ -133,35 +168,55 @@ function Companion({ workspaceId }: { workspaceId: string }) {
         {id && <FreshConversation workspaceId={workspaceId} sessionId={id} companion
           protectedChat={(conversation.data?.protectionLevel ?? 0) >= 3}
           busy={busy || stillRunning} onStarted={created => setRequestId(created.id)} />}
-        {id && <form className="space-y-2" onSubmit={event => { event.preventDefault(); void send(); }}>
-          {messages.length || unsent !== null ? <div className="max-h-40 space-y-2 overflow-auto text-sm" role="log" aria-label={showRequest ? 'Request messages' : 'Recent companion messages'}>
-            {messages.map(message => <p key={message.id} className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2">
-              <strong className="mr-2">{message.role === 'user' ? 'You' : 'Companion'}</strong>{message.content}
-            </p>)}
-            {unsent !== null && <p className="whitespace-pre-wrap break-words rounded-lg bg-surface-container-low p-2"><strong className="mr-2">You</strong>{unsent}</p>}
-            {stillRunning && <p className="text-on-surface-variant">{STILL_RUNNING}</p>}
-          </div> : null}
-          {conversation.isError && <p role="status" className="text-xs">Conversation could not refresh.</p>}
-          <label className="block text-sm">Message Companion
-            <textarea value={text} onChange={event => setText(event.target.value)} rows={2} maxLength={CHAT_MESSAGE_MAX_CHARS}
-              className="mt-1 w-full rounded-lg border border-outline-variant bg-surface-container-low p-2 text-sm" />
-          </label>
-          {error && <p role="alert" className="text-sm text-error">{error}</p>}
-          {retry && <button type="button" disabled={restarting} className="text-sm text-primary underline" onClick={() => void retry()}>Retry send</button>}
-          <div className="flex items-center justify-between gap-2">
-            <button type="submit" disabled={!text.trim() || busy || restarting || !!retry}
-              className="rounded-lg bg-primary px-3 py-2 text-sm font-medium text-on-primary disabled:opacity-50">
-              {busy ? 'Waiting for reply…' : 'Send to Companion'}
-            </button>
-            <SessionLink className="text-sm text-primary" href={`/chat?session=${encodeURIComponent(id)}`} onClick={() => setOpen(false)}>Open full chat</SessionLink>
+        </header>
+        {id && <>
+          <div className="relative min-h-0">
+            <div ref={history} className="companion-reader-history" role="log" tabIndex={0}
+              aria-label={showRequest ? 'Request messages' : 'Recent companion messages'}
+              onScroll={event => {
+                const log = event.currentTarget;
+                follow.current = log.scrollHeight - log.clientHeight - log.scrollTop < 36;
+                setAway(!follow.current);
+              }}>
+              {!messages.length && unsent === null && !conversation.isError && <p className="m-auto text-center text-on-surface-variant">
+                {conversation.isLoading ? 'Loading conversation…' : 'What would you like to work on?'}
+              </p>}
+              {messages.map(message => <Turn key={message.id} mine={message.role === 'user'} content={message.content} />)}
+              {unsent !== null && <Turn mine content={unsent} />}
+              {stillRunning && <p className="text-sm text-on-surface-variant">{STILL_RUNNING}</p>}
+              {conversation.isError && <p role="status" className="text-sm text-error">Conversation could not refresh.</p>}
+            </div>
+            {away && <button type="button" className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm text-on-primary shadow-lg" onClick={latest}>
+              <ArrowDown size={16} aria-hidden /> Latest
+            </button>}
           </div>
-          {connection !== 'connected' && <p role="status" className="text-xs text-on-surface-variant">Reconnecting live updates…</p>}
-        </form>}
-        <div className="flex flex-wrap gap-3 text-sm text-primary">
+          <form className="companion-reader-compose" onSubmit={event => { event.preventDefault(); latest(); void send(); }}>
+            {error && <p role="alert" className="text-sm text-error">{error}</p>}
+            {retry && <button type="button" disabled={restarting} className="text-sm text-primary underline" onClick={() => void retry()}>Retry send</button>}
+            <div className="flex items-end gap-2 rounded-2xl border border-outline-variant bg-surface p-2 focus-within:ring-2 focus-within:ring-primary">
+              <textarea aria-label="Message Companion" placeholder="Message Companion…" value={text} onChange={event => setText(event.target.value)} rows={2} maxLength={CHAT_MESSAGE_MAX_CHARS}
+                className="min-w-0 flex-1 resize-none bg-transparent px-2 text-base leading-6 outline-none" />
+              <button type="submit" disabled={!text.trim() || busy || restarting || !!retry}
+                aria-label={busy ? 'Waiting for reply…' : 'Send to Companion'} title={busy ? 'Waiting for reply…' : 'Send to Companion'}
+                className="flex h-11 items-center gap-2 rounded-xl bg-primary px-3 text-sm font-medium text-on-primary disabled:opacity-50">
+                <Send size={17} aria-hidden /><span className="hidden sm:inline">{busy ? 'Waiting…' : 'Send'}</span>
+              </button>
+            </div>
+            {connection !== 'connected' && <p role="status" className="text-xs text-on-surface-variant">Reconnecting live updates…</p>}
+          </form>
+        </>}
+        <div className="flex flex-wrap justify-between gap-1 px-4 pb-3 text-sm text-primary">
           <Link href="/companion" onClick={() => setOpen(false)}>Goals &amp; reports</Link>
           <Link href="/settings?tab=appearance" onClick={() => setOpen(false)}>Companion appearance</Link>
         </div>
       </div>
     </dialog>
   </>;
+}
+
+function Turn({ mine, content }: { mine: boolean; content: string }) {
+  return <div className={mine ? 'companion-reader-question' : 'companion-reader-answer'}>
+    <strong className="block mb-1 text-sm">{mine ? 'You' : 'Companion'}</strong>
+    <p className="whitespace-pre-wrap">{content}</p>
+  </div>;
 }

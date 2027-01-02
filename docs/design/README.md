@@ -64,7 +64,7 @@ animated preview. Draft choices remain local until saved through
 `appearance` fact; the resolver exposes its validated public shape/color without
 adding it to the prompt. Persona reset restores Pebble in Sea glass.
 
-Private chat uses the current appearance. New shared-room posts and final replies
+Private chat and the floating Companion use the device character from Settings → Appearance (Pebble, Inky or Pip). The former Saved appearance choice defaults to Pebble. New shared-room posts and final replies
 snapshot it with the public companion identity; older rows keep the default
 appearance. SVG geometry comes from the concept studies, with the same animation
 classes and reduced-motion behavior as Pebble.

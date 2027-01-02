@@ -623,12 +623,12 @@ for (const colorScheme of ['light', 'dark'] as const) {
   }
 }
 
-test('the portrait follows the saved companion appearance', async ({ authenticatedPage: page }) => {
+test('the portrait follows the device character even with a custom Persona', async ({ authenticatedPage: page }) => {
   await page.route('**/api/persona', route => json(route, 200, {
     id: 'octipus', presetId: 'octipus', name: 'Sparkle', pronouns: 'they/them', tone: 'playful',
     narration: 'minimal', signaturePhrases: [], userFacts: [], appearance: { form: 'ink', color: 'lavender' },
   }));
   await open(page);
   const portrait = page.getByRole('region', { name: 'Companion' }).locator('header img');
-  await expect(portrait).toHaveAttribute('src', '/companions/ink-lavender.webp');
+  await expect(portrait).toHaveAttribute('data-character', 'pebble');
 });
