@@ -50,7 +50,7 @@ fn names(c: &ComposedRoot) -> Vec<&str> {
 }
 
 #[test]
-fn every_model_but_a_cli_agent_is_shown_the_file_tools() {
+fn every_model_but_a_cli_agent_is_shown_the_file_and_memory_tools() {
     for lite in [false, true] {
         let root = compose(lite, false, &json!({}));
         let cli = compose(lite, true, &json!({}));
@@ -58,8 +58,17 @@ fn every_model_but_a_cli_agent_is_shown_the_file_tools() {
             .into_iter()
             .filter(|n| !names(&cli).contains(n))
             .collect();
-        assert_eq!(added.len(), 6, "{added:?}");
-        for name in added {
+        let (files, memory) = added.split_at(6);
+        assert_eq!(
+            memory,
+            [
+                "notes__write_note",
+                "notes__list_notes",
+                "notes__read_note",
+                "skill-distill__distill_skill"
+            ]
+        );
+        for name in files {
             assert!(root.system_prompt.contains(&format!("`{name}`")), "{name}");
         }
         assert!(!cli.system_prompt.contains("FILE AND COMMAND ROUTE"));

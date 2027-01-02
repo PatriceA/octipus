@@ -5,7 +5,9 @@ starts, so the agent does not have to think of searching for it. They run
 before every root turn and before every specialist, swarm child and directly
 spawned agent that works on a user's task (the full list is under
 [Where hooks run](#where-hooks-run)). In the settings and the API this is the
-`recall` module ([MODULES.md](MODULES.md)).
+`recall` module ([MODULES.md](MODULES.md)). While the module is off, only the
+built-in notes index still runs, because an agent that does not know of any notes
+does not look for them. `contextHooks.enabled: false` turns every hook off.
 
 ## Why
 

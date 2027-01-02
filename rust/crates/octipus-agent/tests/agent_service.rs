@@ -60,7 +60,8 @@ fn fixture() -> Value {
 /// Differs from Node on purpose: `run_skill_script` refuses JavaScript (D14),
 /// so its description is shorter and every context count is
 /// `PYTHON_ONLY_TOKENS` lower. The general prompt tells about offering a
-/// schedule (`propose_schedule`), `SCHEDULE_OFFER_TOKENS` more.
+/// schedule (`propose_schedule`), `SCHEDULE_OFFER_TOKENS` more, and names the
+/// everyday calls exactly, `NAMED_CALL_TOKENS` more.
 fn node_turns() -> Value {
     let mut fx: Value = serde_json::from_str(
         &std::fs::read_to_string(manifest().join("tests/agent_service_node_turns.json")).unwrap(),
@@ -74,6 +75,7 @@ fn node_turns() -> Value {
                     n.as_i64().unwrap() - PYTHON_ONLY_TOKENS
                         + SCHEDULE_OFFER_TOKENS
                         + VAULT_DRAFT_TOKENS
+                        + NAMED_CALL_TOKENS
                 );
                 adjusted += 1;
             }
@@ -87,6 +89,8 @@ const PYTHON_ONLY_TOKENS: i64 = 6;
 const SCHEDULE_OFFER_TOKENS: i64 = 21;
 // Lite request_secret schema and grouped tools (+641), shorter vault guidance (-11).
 pub(super) const VAULT_DRAFT_TOKENS: i64 = 630;
+// Lite general prompt (+90), `list_tools` with argument names (+7).
+pub(super) const NAMED_CALL_TOKENS: i64 = 97;
 
 // ── the scripted provider ──────────────────────────────────────────────
 
@@ -660,7 +664,7 @@ async fn replays_the_node_recorded_chat_send_turn() {
         );
         assert_eq!(
             user["promptComposition"]["totals"]["tokens"],
-            6970 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS
+            6970 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS + NAMED_CALL_TOKENS
         );
         assert!(
             user["promptContext"]
@@ -766,7 +770,7 @@ async fn replays_the_node_recorded_steer_into_a_running_turn() {
             .collect();
         assert_eq!(
             rig.store.rows()[0].2["promptComposition"]["totals"]["tokens"],
-            6931 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS,
+            6931 + SCHEDULE_OFFER_TOKENS + VAULT_DRAFT_TOKENS + NAMED_CALL_TOKENS,
             "run {run}"
         );
         assert_eq!(Value::Array(rows), fx["steered"]["rows"], "run {run}");

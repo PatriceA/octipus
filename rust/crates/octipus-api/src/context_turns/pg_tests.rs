@@ -155,7 +155,7 @@ async fn eligible_turns_inject_and_record_and_shared_ones_do_neither() {
     assert_eq!((outcome.as_str(), finished), ("success", true));
 
     // Others read the reply, nothing may be copied, a space without a
-    // membership, a forgeable channel, or the module off: no block, no record.
+    // membership, or a forgeable channel: no block, no record.
     for (session, channel) in [
         (GROUP, None),
         (REMOTE, None),
@@ -168,9 +168,6 @@ async fn eligible_turns_inject_and_record_and_shared_ones_do_neither() {
             "{session} {channel:?}"
         );
     }
-    let off = state_off(&db).await;
-    let out = context_for_agent_start(&off, start(OWN, None)).await;
-    assert!(out.text.is_empty() && out.turn.is_none());
     assert_eq!(rows(&db).await, 1);
 }
 
@@ -600,4 +597,29 @@ async fn recall_embeds_through_a_litellm_proxy_set_only_in_settings() {
     assert!(hooks[0]["degraded"].is_null(), "vector search ran: {hooks}");
     assert!(hits.load(std::sync::atomic::Ordering::SeqCst) > 0);
     proxy.abort();
+}
+
+/// Without the `recall` module only the built-in notes index runs, and its own
+/// switch still turns it off.
+#[tokio::test]
+async fn the_notes_index_needs_no_module() {
+    let (_pg, _, db) = common::start_pg().await;
+    seed(&db).await;
+    let state = state_off(&db).await;
+
+    let mut out = context_for_agent_start(&state, start(OWN, Some("web"))).await;
+    assert!(out.text.contains("Pinned: Pricing Policy"), "{}", out.text);
+    let hooks = record(&db, out.turn.as_mut().unwrap()).await;
+    assert_eq!(hooks.as_array().unwrap().len(), 1, "{hooks}");
+
+    sqlx::query(
+        "INSERT INTO context_hooks (user_id, builtin, name, kind, events, config, enabled)
+         VALUES ($1::uuid, 'notes-index', 'Notes index', 'notes_index', '{turn_start}', '{}', false)",
+    )
+        .bind(U)
+        .execute(&db)
+        .await
+        .unwrap();
+    let out = context_for_agent_start(&state, start(OWN, Some("web"))).await;
+    assert!(out.text.is_empty(), "{}", out.text);
 }

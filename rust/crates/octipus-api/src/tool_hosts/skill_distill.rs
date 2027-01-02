@@ -58,6 +58,13 @@ impl SkillDistill {
                         None,
                     ),
                     (
+                        "name",
+                        "string",
+                        "Name for the skill, e.g. the one the user gave it. Omit to have one chosen.",
+                        false,
+                        None,
+                    ),
+                    (
                         "ref",
                         "string",
                         "A trajectory run id when source='trajectory'",
@@ -260,10 +267,16 @@ impl ToolGroup for SkillDistill {
                 Ok(m) => m,
                 Err(result) => return Ok(result),
             };
+            let name = args.get("name").map(string_of).unwrap_or_default();
+            let name = octipus_models::js::trim(&name);
+            if name.chars().count() > 100 {
+                return Ok(json!({ "error": "`name` is at most 100 characters" }));
+            }
+            let name = (!name.is_empty()).then(|| name.to_owned());
             distill_to_proposal(
                 &self.state,
-                &material,
-                &source_ref,
+                (&material, &source_ref),
+                name.as_deref(),
                 &ctx.user_id,
                 ctx.workspace_id.as_deref(),
                 Content::of_session(&ctx.session_id),

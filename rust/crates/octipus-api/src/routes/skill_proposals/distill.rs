@@ -518,15 +518,15 @@ async fn described_merge(
 }
 
 /// `distillToProposal(material, sourceRef, userId)`, for the workspace of the
-/// conversation. `carries`: the material,
-/// besides what `source_ref` names.
+/// conversation. `name`: the one the skill must get, instead of the model's.
+/// `carries`: the material, besides what `source_ref` names.
 ///
 /// # Errors
 /// A database failure.
 pub(crate) async fn distill_to_proposal(
     state: &Arc<AppState>,
-    material: &str,
-    source_ref: &str,
+    (material, source_ref): (&str, &str),
+    name: Option<&str>,
     user: &str,
     workspace: Option<&str>,
     carries: Content,
@@ -557,7 +557,14 @@ pub(crate) async fn distill_to_proposal(
         Call::Unusable(why) | Call::Refused(why) => {
             return Ok(json!({ "error": why, "code": "model_unavailable" }));
         }
-        Call::ModelError => return Err(Failure::internal("The distillation model call failed")),
+        // A result, not an error: nothing was written, so the outcome is
+        // known and the recovery journal has nothing to ask the person.
+        Call::ModelError => {
+            return Ok(json!({
+                "error": "The background model did not answer — no proposal filed. Try again, or check the model bound to the background lane on the Topics page.",
+                "code": "model_error",
+            }));
+        }
         Call::Reply(c, f) => (c, f),
     };
     match interpret(&content, &finish) {
@@ -572,7 +579,10 @@ pub(crate) async fn distill_to_proposal(
         Outcome::None => Ok(
             json!({ "distilled": false, "message": "Nothing worth distilling into a reusable skill." }),
         ),
-        Outcome::Skill(skill) => {
+        Outcome::Skill(mut skill) => {
+            if let Some(name) = name {
+                name.clone_into(&mut skill.name);
+            }
             let place = super::place_of(db, user, workspace).await?;
             let to = (user, place.as_deref());
             file(state, db, &skill, to, source_ref, &carries).await

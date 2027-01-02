@@ -100,6 +100,13 @@ specialist. It is gone: a small model now runs the loop like everything else.)
 - injects the skill *index* instead of full skill bodies,
 - skips the MCP meta-tool guidance.
 
+**Finding tools**: the root agent sees the file and shell tools, the tools to write,
+list and read notes, and the one to save a skill. It looks up the rest. Small models often stop before that lookup is done. The prompt therefore
+spells out the everyday calls (write a note, add a to-do, save a skill) with
+their exact name and arguments, and `list_tools` returns argument names, so most
+calls need no `describe_tool` first. Write new prompt lines the same way: a short
+name such as `write_note` cannot be called.
+
 **Automated tasks** request JSON mode (Ollama native `format: json`) so
 extraction/judgment/research return parseable output instead of prose.
 
