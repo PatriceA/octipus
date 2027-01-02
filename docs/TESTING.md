@@ -44,7 +44,7 @@ of its own: `start_pg_on("")` or `Pg::start()`.
 See the
 [nextest configuration](../rust/.config/nextest.toml) and the
 [CI workflow](../.github/workflows/ci.yml). CI runs the lint checks in one
-job and partitions the workspace tests across four nextest jobs. The
+job, compiles the tests in another and runs them in four nextest jobs. The
 fresh-image job exercises startup on empty volumes and checks that the
 runtime image contains no Node or npm.
 

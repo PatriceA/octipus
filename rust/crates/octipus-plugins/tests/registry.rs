@@ -196,8 +196,14 @@ fn config(workspace: &Path, sandbox: SandboxHost) -> PluginConfig {
     }
 }
 
-/// The `octipus-egress-bridge` launcher, built into the workspace target directory.
+/// The `octipus-egress-bridge` launcher. `OCTIPUS_TEST_LAUNCHER` names the one
+/// of a workspace build; a run without it builds it, as nothing else would.
 fn launcher() -> PathBuf {
+    if let Some(built) = std::env::var_os("OCTIPUS_TEST_LAUNCHER") {
+        let built = PathBuf::from(built);
+        assert!(built.is_file(), "{}", built.display());
+        return built;
+    }
     let ws = wasm_common::workspace();
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = std::process::Command::new(cargo)
