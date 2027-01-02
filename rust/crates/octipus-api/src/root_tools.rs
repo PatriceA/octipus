@@ -24,6 +24,7 @@ use octipus_tools::codemode::{
 };
 use serde_json::{Value, json};
 
+use crate::AppState;
 use crate::swarm_host::Caller;
 
 /// The names [`call`] serves.
@@ -45,7 +46,7 @@ pub(crate) const SERVED: &[&str] = &[
 
 type Outer =
     Weak<dyn Fn(&str, Value) -> Option<BoxFuture<'static, Result<String, String>>> + Send + Sync>;
-type Slots = Mutex<HashMap<String, (Weak<Mutex<Option<String>>>, Vec<&'static str>)>>;
+type Slots = Mutex<HashMap<String, (Weak<Mutex<Option<String>>>, Vec<&'static str>, bool)>>;
 
 /// What one executor shares across its calls: the codemode run (its `store`
 /// lasts as long as the executor) and the executor itself, which a script's
@@ -520,18 +521,20 @@ async fn codemode(caller: &Caller, args: Value, shared: &Shared) -> Result<Strin
 static STATUS_SLOTS: LazyLock<Slots> = LazyLock::new(Mutex::default);
 
 /// A turn registers the slot `send_status_update` writes and the input-guard
-/// flags its updates are checked against.
+/// flags its updates are checked against. A `hidden` turn's answer is internal,
+/// and so it sends none.
 pub(crate) fn register_status_slot(
     session_id: &str,
     slot: &Arc<Mutex<Option<String>>>,
     flags: &[&'static str],
+    hidden: bool,
 ) {
     STATUS_SLOTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(
             session_id.to_owned(),
-            (Arc::downgrade(slot), flags.to_vec()),
+            (Arc::downgrade(slot), flags.to_vec(), hidden),
         );
 }
 
@@ -539,43 +542,99 @@ pub(crate) fn register_status_slot(
 // ponytail: process-wide, cleared when it holds 1000 agents.
 static DELIVERED: LazyLock<Mutex<HashMap<String, HashSet<String>>>> = LazyLock::new(Mutex::default);
 
-#[allow(clippy::too_many_lines)] // Node's one function
 async fn send_status_update(caller: &Caller, args: &Value) -> Result<String, String> {
     let message = args.get("message").and_then(Value::as_str).unwrap_or("");
-    let flags = {
-        let slots = STATUS_SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = slots.get(&caller.session_id);
-        if let Some(slot) = entry.and_then(|e| e.0.upgrade()) {
-            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
-        }
-        entry.map(|e| e.1.clone()).unwrap_or_default()
-    };
+    if let Some(slot) = STATUS_SLOTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&caller.session_id)
+        .and_then(|e| e.0.upgrade())
+    {
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(message.to_owned());
+    }
     let not_sent = || Ok(json!({ "sent": false }).to_string());
     let Some(state) = caller.state.upgrade() else {
         return not_sent();
     };
-    let store = PgChatStore(caller.db.clone());
-    let Some(session) = store.session(&caller.session_id).await? else {
+    let Some(agent_id) = caller.parent_id(&state) else {
         return not_sent();
+    };
+    let from = ProgressFrom {
+        session_id: &caller.session_id,
+        user_id: &caller.user_id,
+        agent_id: &agent_id,
+        generation: None,
+    };
+    let of = |k: &str| args.get(k).cloned().unwrap_or(Value::Null);
+    match post_progress(
+        &state,
+        &caller.db,
+        from,
+        message,
+        (of("stage"), of("progress")),
+    )
+    .await?
+    {
+        Some(mut saved) => {
+            saved["sent"] = json!(true);
+            Ok(saved.to_string())
+        }
+        None => not_sent(),
+    }
+}
+
+/// Who tells the user how a turn is going.
+pub(crate) struct ProgressFrom<'a> {
+    pub(crate) session_id: &'a str,
+    pub(crate) user_id: &'a str,
+    pub(crate) agent_id: &'a str,
+    /// The conversation it belongs to; none: the session's current one.
+    pub(crate) generation: Option<&'a str>,
+}
+
+/// Store `message` as a progress row of the chat and show it in the open
+/// clients: `send_status_update`, and what a vendor CLI says between its tool
+/// calls. None: not for this chat, or already said.
+pub(crate) async fn post_progress(
+    state: &AppState,
+    db: &sqlx::PgPool,
+    from: ProgressFrom<'_>,
+    message: &str,
+    (phase, progress): (Value, Value),
+) -> Result<Option<Value>, String> {
+    let ProgressFrom {
+        session_id,
+        user_id,
+        agent_id,
+        generation,
+    } = from;
+    let (flags, hidden) = STATUS_SLOTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(session_id)
+        .map(|e| (e.1.clone(), e.2))
+        .unwrap_or_default();
+    let store = PgChatStore(db.clone());
+    let Some(session) = store.session(session_id).await? else {
+        return Ok(None);
     };
     let room = session.kind == "room";
     let may_act = if room {
-        crate::routes::rooms::room_workspace_for(&state, &caller.user_id, &caller.session_id)
+        crate::routes::rooms::room_workspace_for(state, user_id, session_id)
             .await
             .is_ok_and(|w| w.is_some())
     } else {
-        session.user_id == caller.user_id
-    };
-    let Some(agent_id) = caller.parent_id(&state).filter(|_| may_act) else {
-        return not_sent();
+        session.user_id == user_id
     };
     // Briefings and background check-ins are private; a check-in tells the
     // owner only through companion__report.
-    if crate::agent_host::live_manager(&state)
-        .and_then(|m| m.get(&agent_id))
-        .is_some_and(|h| h.context().companion_briefing)
+    if hidden
+        || !may_act
+        || crate::agent_host::live_manager(state)
+            .and_then(|m| m.get(agent_id))
+            .is_some_and(|h| h.context().companion_briefing)
     {
-        return not_sent();
+        return Ok(None);
     }
     // ponytail: no inline-UI fence stub; a room row carries the requester but
     // not Node's reply-to or companion identity (the Rust room queue is empty).
@@ -591,42 +650,43 @@ async fn send_status_update(caller: &Caller, args: &Value) -> Result<String, Str
         }
         !text.is_empty()
             && !delivered
-                .entry(agent_id.clone())
+                .entry(agent_id.to_owned())
                 .or_default()
                 .contains(&text)
     };
     if !fresh {
-        return not_sent();
+        return Ok(None);
     }
+    let current = session.generation();
     let saved = store
         .create_message(
             NewMessage {
-                session_id: caller.session_id.clone(),
+                session_id: session_id.to_owned(),
                 role: "assistant",
                 content: text.clone(),
-                agent_id: Some(agent_id.clone()),
+                agent_id: Some(agent_id.to_owned()),
                 metadata: if room {
-                    json!({ "kind": "progress", "requesterId": caller.user_id })
+                    json!({ "kind": "progress", "requesterId": user_id })
                 } else {
                     json!({ "kind": "progress" })
                 },
             },
-            Some(&session.generation()),
+            Some(generation.unwrap_or(&current)),
         )
         .await?;
     let Some(row) = saved else {
-        return not_sent();
+        return Ok(None);
     };
     DELIVERED
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(agent_id.clone())
+        .entry(agent_id.to_owned())
         .or_default()
         .insert(text.clone());
     let saved = json!({ "message": text, "messageId": row.id, "createdAt": row.created_at });
     let mut data = saved.clone();
-    data["stage"] = args.get("stage").cloned().unwrap_or(Value::Null);
-    data["progress"] = args.get("progress").cloned().unwrap_or(Value::Null);
+    data["stage"] = phase;
+    data["progress"] = progress;
     data["agentId"] = json!(agent_id);
     if let Some(agents) = state.agents.get() {
         agents
@@ -636,15 +696,13 @@ async fn send_status_update(caller: &Caller, args: &Value) -> Result<String, Str
             .publish_event(octipus_agent::root_turn::turn_event_to_gateway(
                 &octipus_agent::root_turn::TurnEvent {
                     kind: octipus_agent::root_turn::TurnEventKind::StatusUpdate,
-                    session_id: caller.session_id.clone(),
-                    user_id: caller.user_id.clone(),
+                    session_id: session_id.to_owned(),
+                    user_id: user_id.to_owned(),
                     data,
                 },
             ));
     }
-    let mut out = saved;
-    out["sent"] = json!(true);
-    Ok(out.to_string())
+    Ok(Some(saved))
 }
 
 // ── persona: reflect, remember_about_self ─────────────────────────────────
@@ -1345,6 +1403,10 @@ async fn run_test_container(caller: &Caller, args: &Value) -> Result<String, Str
     }
     Ok(out.to_string())
 }
+
+#[cfg(test)]
+#[path = "root_tools_pg_tests.rs"]
+mod pg_tests;
 
 #[cfg(test)]
 mod tests {

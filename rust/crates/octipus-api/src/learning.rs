@@ -266,6 +266,7 @@ pub(crate) async fn gather_evidence(
                  AND coalesce(metadata->>'visibility', 'visible') <> 'internal')
            FROM messages WHERE session_id::text = $1 AND created_at <= $2::timestamptz
             AND role::text IN ('user', 'assistant')
+            AND coalesce(metadata->>'kind', '') <> 'progress'
           ORDER BY created_at DESC LIMIT 8",
     )
     .bind(session)

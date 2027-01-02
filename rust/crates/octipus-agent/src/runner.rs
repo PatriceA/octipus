@@ -303,6 +303,8 @@ struct Progress {
     /// What children reported that were collected before the answer; it must
     /// be in there.
     reported: Vec<String>,
+    /// An answer was written without them: the turn that merges them failed.
+    unmerged: bool,
 }
 
 /// Stops the agent's pending children when its run ends, however it ends.
@@ -1087,16 +1089,21 @@ impl<M: ChatModel> Agent<M> {
             self.config.context_window,
         )));
         match self.answer(progress, &done.guard_flags).await {
-            Ok(merged) if !merged.empty && !merged.text.trim().is_empty() => *done = merged,
-            Ok(_) => {}
+            Ok(merged) if !merged.empty && !merged.text.trim().is_empty() => {
+                *done = merged;
+                progress.unmerged = false;
+            }
+            Ok(_) => progress.unmerged = true,
             Err(AgentError::Stopped) => return Err(AgentError::Stopped),
             Err(e) => {
                 tracing::error!(error = %e, "The turn that merges the children's results failed; answering without it");
+                progress.unmerged = true;
             }
         }
         if interrupted {
             // The answer is about the guidance now.
             progress.reported.clear();
+            progress.unmerged = false;
         } else {
             let results = collected.iter().filter_map(|r| r.output.as_deref());
             let results = results.map(str::trim).filter(|t| !t.is_empty());
@@ -1163,6 +1170,7 @@ impl<M: ChatModel> Agent<M> {
             max_iterations: self.config.max_iterations,
             iteration: 0,
             reported: Vec::new(),
+            unmerged: false,
         };
         let mut done = self.answer(&mut progress, &guard.flags).await?;
         let mut merged = false;
@@ -1172,7 +1180,11 @@ impl<M: ChatModel> Agent<M> {
                     .merge_children(&children, &mut progress, &mut done)
                     .await?;
             } else if self.steering.close_if_empty() {
-                done.text = ensure_child_relay(&done.text, &progress.reported.join("\n\n"));
+                done.text = ensure_child_relay(
+                    &done.text,
+                    &progress.reported.join("\n\n"),
+                    !progress.unmerged,
+                );
                 done.empty = done.empty && progress.reported.is_empty();
                 done.iterations = progress.iteration;
                 done.billable_tokens = self.billable;
@@ -1180,6 +1192,7 @@ impl<M: ChatModel> Agent<M> {
             } else {
                 merged = false;
                 progress.reported.clear();
+                progress.unmerged = false;
                 done = self.answer(&mut progress, &guard.flags).await?;
             }
         }

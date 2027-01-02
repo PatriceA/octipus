@@ -1460,6 +1460,12 @@ impl CliAgentRun {
         } else {
             "Tool calls that need approval are put to the user automatically; any other decision you need from the user, state it in your final answer"
         };
+        // A child answers its parent, in the shape it was asked for.
+        let ending = if self.root {
+            "and finish with a concise final answer that stands on its own: state the findings, decisions and open questions themselves, including a summary in your own words of what each subagent found. Do not paste their reports, and do not only point to a saved file or to earlier text."
+        } else {
+            "and give a concise final answer when finished."
+        };
         let helper: Vec<String> = self.setup.bridge_helper.iter().map(|v| quote(v)).collect();
         let helper = helper.join(" ");
         let codemode = if has(CODEMODE_TOOL_NAME) {
@@ -1468,7 +1474,7 @@ impl CliAgentRun {
             ""
         };
         self.add_system_message(format!("You are connected to your Octipus run through the octipus MCP server. Its tools are your actual registered Octipus tools, including skills, plans and delegation when allowed. Use these tools for Octipus work.
-Communication: work quietly. Public intermediate text from the root agent is shown in the user's chat. Write only when there is a meaningful finding, blocker or change of direction; skip routine narration, heartbeats and tool-by-tool summaries. Do not repeat the same update in text and send_status_update. {decision}, and give a concise final answer when finished.
+Communication: work quietly. Public intermediate text from the root agent is only listed in the chat's activity, which the user may not open. Write it only when there is a meaningful finding, blocker or change of direction; skip routine narration, heartbeats and tool-by-tool summaries. Do not repeat the same update in text and send_status_update. {decision}, {ending}
 Tool selection: use available dedicated tools before shell equivalents. For reading, searching and editing files, use your CLI's native file tools or the corresponding Octipus tools; do not substitute shell commands or Python scripts when a suitable tool is available. Use the shell for builds, tests, git and system commands that need it. Explicit user instructions take precedence.
 Public unauthenticated curl GET/HEAD reads and package installation (including pip inside test containers) may run directly. For other external service or MCP access, use list_tools and describe_tool to find a suitable registered integration, then call_discovered_tool with its name and arguments. Do not create or reuse curl, Python or other shell clients when a suitable integration tool is available. Tools omitted from the initial tool list may still be discoverable. If no suitable tool exists or it is technically unavailable, use an allowed fallback and briefly state the reason; a permission denial is not technical unavailability.
 Use TMPDIR/TEMP or the language runtime temporary-directory API for disposable test data. Host commands and CLI invocations receive private scratch directories, cleaned after their processes exit; sandbox temporary storage is also isolated. Put reusable virtual environments, cross-command files and deliverables inside the project/workspace. Hardcoded host /tmp paths may be unavailable in a sandbox; do not escalate permissions just to inspect them.

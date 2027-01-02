@@ -405,13 +405,17 @@ pub fn strip_swarm_scaffolding(text: &str) -> String {
 const RELAY_MIN_LENGTH: f64 = 0.4;
 /// or at least this fraction of its distinctive words.
 const RELAY_MIN_OVERLAP: f64 = 0.5;
+/// An answer of this many bytes written with the results at hand counts as the
+/// summary of them that the user wants, without the reports behind it.
+const SUMMARY_MIN_BYTES: usize = 600;
 
 /// Node's `ensureChildRelay`: a model that was given its children's results
 /// may still answer "I have the results", and the user sees only that. When
 /// the answer is far shorter than `children` and quotes little of it, the
-/// results are appended as they are.
+/// results are appended as they are. `merged`: the model had them when it
+/// wrote the answer; the length of one from before says nothing.
 #[must_use]
-pub fn ensure_child_relay(answer: &str, children: &str) -> String {
+pub fn ensure_child_relay(answer: &str, children: &str, merged: bool) -> String {
     let words = |s: &str| -> std::collections::HashSet<String> {
         s.to_lowercase()
             .split(|c: char| !c.is_alphanumeric())
@@ -424,7 +428,9 @@ pub fn ensure_child_relay(answer: &str, children: &str) -> String {
     #[allow(clippy::cast_precision_loss)] // lengths of texts
     let share = |part: usize, whole: usize| part as f64 / whole as f64;
     if children.is_empty()
-        || share(answer_text.len(), children.len()) >= RELAY_MIN_LENGTH
+        || merged
+            && (answer_text.len() >= SUMMARY_MIN_BYTES
+                || share(answer_text.len(), children.len()) >= RELAY_MIN_LENGTH)
         || found.is_empty() && !answer_text.is_empty()
         || share(found.intersection(&said).count(), found.len()) >= RELAY_MIN_OVERLAP
     {
@@ -710,6 +716,18 @@ mod tests {
             strip_swarm_scaffolding("<output>kept</output>"),
             "<output>kept</output>"
         );
+    }
+
+    /// A stub gets the reports behind it, a summary of them does not.
+    #[test]
+    fn only_a_stub_gets_the_childrens_reports() {
+        let reports = "distinct finding ".repeat(50) + &"lighthouse0 harbour1 ".repeat(600);
+        let stub = ensure_child_relay("Saved to plan.md.", &reports, true);
+        assert!(stub.ends_with(reports.trim()), "{stub}");
+        let summary = "Short words sum it up. ".repeat(30);
+        assert_eq!(ensure_child_relay(&summary, &reports, true), summary);
+        // Written before the results came: it sums up nothing.
+        assert!(ensure_child_relay(&summary, &reports, false).ends_with(reports.trim()));
     }
 
     #[test]

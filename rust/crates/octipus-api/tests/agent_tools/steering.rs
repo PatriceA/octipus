@@ -400,6 +400,60 @@ async fn a_message_ends_a_cli_roots_wait_for_its_child() {
     drop(pg);
 }
 
+/// A `claude` that writes its report before its last tool call.
+const REPORTER: &str = r#"#!/usr/bin/env python3
+import json, sys
+def out(**e): print(json.dumps(e), flush=True)
+sys.stdin.readline()
+out(type="system", subtype="init", session_id="v", model="claude-x", claude_code_version="2.1.358")
+out(type="assistant", message={"id": "m1", "content": [{"type": "text", "text": "REPORT the lighthouse opens tuesday"}]})
+out(type="assistant", message={"id": "m1", "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "true"}}]})
+out(type="user", message={"content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}]})
+out(type="assistant", message={"id": "m2", "content": [{"type": "text", "text": "Done, see above"}]})
+out(type="result", subtype="success", result="Done, see above", session_id="v", num_turns=2, usage={"input_tokens": 1, "output_tokens": 1})
+"#;
+
+/// What a vendor CLI writes between its tool calls stays in the chat: its last
+/// message may only point to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_cli_says_before_its_answer_is_stored() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let (root, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let fake = Fake::start(vec![]).await;
+    seed(&pool, &fake, root.path()).await;
+    rows_with(&pool, bin.path(), "root-model", REPORTER).await;
+    let mut live = Live::start(&pool).await;
+    live.subscribe().await;
+    let (status, body) = live.turn("report").await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let stored: Vec<(String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id::text, content, metadata->>'kind' FROM messages
+          WHERE session_id = $1::uuid AND role = 'assistant' AND agent_id IS NOT NULL
+          ORDER BY created_at, id",
+    )
+    .bind(CHAT)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let report = "REPORT the lighthouse opens tuesday";
+    let shown: Vec<_> = stored
+        .iter()
+        .map(|(_, text, kind)| (text.as_str(), kind.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [(report, Some("progress")), ("Done, see above", None)]
+    );
+    // The open chat keeps it by its row, not as a passing status line.
+    let event = live.event("rootAgent.status", &mut Vec::new()).await;
+    assert_eq!(event["payload"]["message"], report);
+    assert_eq!(event["payload"]["messageId"], json!(stored[0].0));
+    drop(live);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}
+
 /// A child's `claude` that writes a file outside the chat's folder with its own
 /// tool (`SIDE-TREE`), or only says it did after its edit failed.
 const WRITER: &str = r#"#!/usr/bin/env python3

@@ -142,10 +142,12 @@ async fn results_survive_an_answer_without_them_and_a_failed_merge() {
     assert!(out.text.starts_with("All done!"), "{}", out.text);
     assert!(out.text.ends_with(FINDINGS), "{}", out.text);
 
-    // The model cannot be reached for the merge.
+    // The model cannot be reached for the merge. A long answer from before
+    // the results does not stand in for them.
+    let plan = "Wait. ".repeat(150);
     let rules = json!([
         { "match": { "lastUser": MERGE }, "reply": { "status": 400, "error": "no" } },
-        { "match": { "lastUser": "^go$" }, "reply": { "text": "Wait." } },
+        { "match": { "lastUser": "^go$" }, "reply": { "text": plan } },
     ]);
     let mut s = setup(rules, 5).await;
     working(&s.children);

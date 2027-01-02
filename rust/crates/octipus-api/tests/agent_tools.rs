@@ -1951,6 +1951,11 @@ async fn turn_diagnostics_cover_the_root_and_its_children() {
     let (status, body) = request(&app, "POST", "/api/chat", ask("DIAG-RUN delegate it")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["routedRoles"], json!(["coding"]), "{body}");
+    // With the child's result the root is told to sum it up for the user.
+    let last = fake.chats.lock().unwrap().last().unwrap().clone();
+    let given = tool_results(&last)["col"].clone();
+    assert!(given.contains("CHILD-DONE"), "{given}");
+    assert!(given.trim_end().ends_with("saved in a file."), "{given}");
     assert_eq!(
         body["toolsUsed"],
         json!([

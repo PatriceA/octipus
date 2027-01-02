@@ -21,9 +21,7 @@ use octipus_agent::agent_manager::{
     AgentContext, AgentEvent, AgentEventKind, AgentHandle, AgentStatus,
 };
 use octipus_agent::permissions::{PermissionManager, WaitWatch};
-use octipus_agent::root_turn::{
-    TurnEvent, TurnEventKind, agent_event_to_gateway, turn_event_to_gateway,
-};
+use octipus_agent::root_turn::agent_event_to_gateway;
 use octipus_agent::swarm::{ChildResult, DetachedChildren, PgSwarmStore, SwarmStore as _};
 use octipus_models::content::Content;
 use octipus_models::registry::{KeyVault, ModelConfigRow, resolve_model_key};
@@ -1036,27 +1034,6 @@ impl Host {
             .children_of(&self.agent_id)
     }
 
-    fn publish(&self, kind: TurnEventKind, data: Value) {
-        let Some(state) = self.state.upgrade() else {
-            return;
-        };
-        if self.session_id.is_empty() {
-            return;
-        }
-        if let Some(agents) = state.agents.get() {
-            agents
-                .service
-                .runner
-                .hub
-                .publish_event(turn_event_to_gateway(&TurnEvent {
-                    kind,
-                    session_id: self.session_id.clone(),
-                    user_id: self.user.clone(),
-                    data,
-                }));
-        }
-    }
-
     /// `agent.flowGuard`, read live, and whether the run came in by e-mail.
     async fn flow_mode(&self) -> octipus_tools::flow_guard::Mode {
         let state = self.state.upgrade();
@@ -1529,6 +1506,9 @@ impl WorkerHost for Host {
                   WHERE session_id = $1::uuid
                     AND coalesce(metadata->>'visibility', 'visible') <> 'internal'
                     AND role IN ('user', 'assistant')
+                    -- Said while working: the CLI has its own, and each
+                    -- answer stands without them.
+                    AND coalesce(metadata->>'kind', '') <> 'progress'
                     AND (metadata->>'sessionGeneration' = $2
                          OR (metadata->>'sessionGeneration' IS NULL
                              AND ($3::text IS NULL OR created_at > $3::timestamptz)))
@@ -1683,9 +1663,27 @@ impl WorkerHost for Host {
             })
         }))
     }
-    fn commentary(&self, text: String, _generation: String) -> BoxFuture<'_, ()> {
-        self.publish(TurnEventKind::StatusUpdate, json!({ "message": text }));
-        ok(())
+    fn commentary(&self, text: String, generation: String) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let Some(state) = self.state.upgrade() else {
+                return;
+            };
+            if !is_uuid(&self.session_id) {
+                return;
+            }
+            let from = crate::root_tools::ProgressFrom {
+                session_id: &self.session_id,
+                user_id: &self.user,
+                agent_id: &self.agent_id,
+                generation: Some(&generation),
+            };
+            let kind = (json!("commentary"), Value::Null);
+            if let Err(err) =
+                crate::root_tools::post_progress(&state, &self.db, from, &text, kind).await
+            {
+                tracing::warn!(%err, agent_id = %self.agent_id, "CLI commentary not delivered");
+            }
+        })
     }
     fn hand_steers(&self, ids: &[String]) -> Vec<String> {
         let tickets: Vec<u64> = ids.iter().filter_map(|id| id.parse().ok()).collect();

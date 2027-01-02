@@ -2324,7 +2324,8 @@ pub(crate) async fn inspect_session(
         }
         let history: Vec<String> = sqlx::query_scalar(
             "SELECT jsonb_build_object('id', id, 'role', role, 'content', content, 'created_at', created_at)::text
-             FROM messages WHERE session_id = $1::uuid ORDER BY created_at DESC, id DESC LIMIT 20",
+             FROM messages WHERE session_id = $1::uuid AND coalesce(metadata->>'kind', '') <> 'progress'
+             ORDER BY created_at DESC, id DESC LIMIT 20",
         )
         .bind(&session_id)
         .fetch_all(&mut *tx)

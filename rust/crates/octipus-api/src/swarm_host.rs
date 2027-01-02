@@ -795,8 +795,20 @@ async fn collect(caller: Caller, args: Value) -> String {
         }
     };
     drop(state);
+    // Last, where a CLI that cuts the results to their end still has it.
+    let settled = out.lines().any(|l| {
+        l.starts_with("<ChildResult ")
+            && !l.contains("status=\"running\"")
+            && !l.contains("status=\"waiting\"")
+    });
+    if parent.node.depth == 0 && settled {
+        return format!("{out}\n\n{SUMMARIZE}");
+    }
     out
 }
+
+/// What a coordinator is told with its children's results.
+const SUMMARIZE: &str = "[Octipus] The user does not see these results, only your final answer. Summarize there, in your own words, what every child found: findings, decisions, open questions and failures. Do not paste the reports, and do not only say that the work is done or saved in a file.";
 
 fn steer(caller: &Caller, args: &Value) -> String {
     let Some(state) = caller.state.upgrade() else {

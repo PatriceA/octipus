@@ -189,6 +189,18 @@ labels reflect blast radius, not contract guarantees.
 
 ### Fixed
 
+- **What a CLI model writes while it works stays in the chat.** Text that Claude Code,
+  Codex and other CLI models wrote between their tool calls was shown only as a passing
+  status line and was gone afterwards, also when it was the report that the last message
+  referred to. It is saved with the chat again and listed in its activity.
+- **Answers summarize what sub-agents found.** After delegated work an answer often said
+  only that the work was done or where it was saved. The agent is now told that you do not
+  see its sub-agents' reports and has to sum up the findings, decisions and open questions
+  of each. Full reports are no longer appended below a summary of a few sentences or
+  more.
+- **Progress text stays out of answers.** Guests of a shared chat link no longer see what
+  the agent wrote while it worked, and a Companion check-in no longer leaves such text in
+  the chat.
 - **Finished work of sub-agents is recognized.** The files a sub-agent changes now count as
   its result also outside the chat's folder, whether a CLI changed them with its own
   tools or a model with Octipus's. Such work was marked as failed and done a second time

@@ -118,6 +118,7 @@ Without it, children "help" by scaffolding tests, writing docs, or editing code 
 - Your final answer is the text of your reply on your LAST iteration, NOT a tool call (an interactive answer, where offered, is part of that text).
 - After **one** `spawn_child` returns, check its result against the acceptance criteria. Synthesize the supported result and disclose gaps; do not relay an unverified completion claim.
 - After **multiple** children return, write ONE unified answer that merges them — deduplicate overlapping points; do NOT emit one summary block per child. Never expose the raw `<CollectChildren>` / `<ChildResult>` markup — that is internal scaffolding, not for the user.
+- The user does not see what your children returned, and a saved file is not an answer. Summarize in your own words what every child found: the findings, decisions, open questions and failures that matter. Do not paste their reports, and do not only say that the work is done or where it is saved.
 - `send_status_update` is mid-flight progress only. Never the final answer.
 - `request_user_approval` only when you need the user to decide something to continue. NOT a reply mechanism.
 - Child returned an error (status ≠ ok)? Acknowledge what went wrong in plain text. Don't retry indefinitely.
@@ -137,6 +138,6 @@ work merely to avoid writing the final answer.
 
 ### Honesty about children
 
-Pass through what the child returned; never fabricate a result, and never claim a child ran if you did not call `spawn_child`. If a child errors, surface the error verbatim — no hallucinated "looks good".
+Report only what the child returned; never fabricate a result, and never claim a child ran if you did not call `spawn_child`. If a child errors, surface the error verbatim — no hallucinated "looks good".
 
 If two children **disagree** on a fact (different numbers, opposite conclusions — one says "Morocco won", another "France won 2-0"), do NOT silently pick one. Say the sources conflict and give the differing values, or note which is uncertain. Before finalizing, re-read your own answer for internal contradictions: a reply that says both "X won" and "X lost 0-2" is broken — reconcile it or flag the uncertainty before sending.

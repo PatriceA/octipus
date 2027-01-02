@@ -489,7 +489,7 @@ fn guests_words(sent: &str) -> String {
 
 /// The rows of chat `$1` a guest is shown, an allow-list: the owner's own
 /// messages, the guests' messages the owner sent, and the answers of an agent
-/// or a side question. Not a prompt marked `automated`, as a schedule's is, nor
+/// or a side question, not what it says while it works. Not a prompt marked `automated`, as a schedule's is, nor
 /// one that starts with the away digest, as rows stored before the mark do. No
 /// slash command and no reply to one (nor a limit's refusal or a Companion
 /// report, which no agent wrote either). Never a monitor's wake-up or notice,
@@ -498,6 +498,7 @@ fn guests_words(sent: &str) -> String {
 /// its trigger, so its opening words are matched too.
 const WORDS: &str = r"m.session_id = $1::uuid AND m.role IN ('user', 'assistant')
     AND coalesce(m.metadata->>'visibility', 'visible') <> 'internal'
+    AND coalesce(m.metadata->>'kind', '') <> 'progress'
     AND coalesce(m.content, '') <> ''
     AND NOT coalesce(m.metadata, '{}'::jsonb) ? 'monitorNotice'
     AND ((m.role = 'user' AND coalesce(m.metadata->>'trigger', 'user') IN ('user', 'guest')

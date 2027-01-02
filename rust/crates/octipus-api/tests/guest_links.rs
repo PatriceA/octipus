@@ -655,6 +655,12 @@ async fn monitor_wakes_and_notices_are_not_shown() {
         ),
         (
             "assistant",
+            "Looking at the build".to_owned(),
+            Some("a"),
+            json!({"kind": "progress"}),
+        ),
+        (
+            "assistant",
             "The build passed.".to_owned(),
             Some("a"),
             json!({}),

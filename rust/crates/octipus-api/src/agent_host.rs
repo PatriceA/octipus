@@ -2262,6 +2262,7 @@ impl AgentHost {
                 &session_id,
                 &plan.last_status,
                 plan.guard_flags,
+                plan.internal.hidden(),
             );
             let workspace = plan.session.workspace_id.clone();
             let lane = conversation_lane(&plan.session.context, plan.message, plan.classification);

@@ -622,7 +622,8 @@ impl Companion {
         let mut messages = parse(many("SELECT jsonb_build_object('id', m.id, 'role', m.role, 'content', m.content, 'createdAt', m.created_at)::text
              FROM messages m JOIN sessions s ON s.id = m.session_id
              WHERE s.id = $1::uuid AND s.user_id = $2::uuid AND s.workspace_id = $3::uuid
-               AND m.role IN ('user', 'assistant') ORDER BY m.created_at DESC, m.id DESC LIMIT 6").await?);
+               AND m.role IN ('user', 'assistant') AND coalesce(m.metadata->>'kind', '') <> 'progress'
+             ORDER BY m.created_at DESC, m.id DESC LIMIT 6").await?);
         messages.reverse();
         for m in &mut messages {
             let content = m["content"].as_str().unwrap_or_default().to_owned();
