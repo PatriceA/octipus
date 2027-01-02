@@ -7,6 +7,10 @@ labels reflect blast radius, not contract guarantees.
 
 ## Unreleased
 
+### Companion
+
+- Read 40 recent messages in a larger floating chat with a separate scrolling history and a shortcut to the latest reply. The device picker now offers Pebble, Inky and Pip. Saved appearance users move to Pebble and keep their shared Persona artwork.
+
 ### Secrets
 
 - Find provider keys and chat tokens by name. Saved connections now use compact rows with a single masked editor for adding or replacing a credential.

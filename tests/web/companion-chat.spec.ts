@@ -299,3 +299,30 @@ test('a protected full Companion chat starts fresh on a phone and keeps its iden
   await page.reload();
   await expect(input).toHaveValue('');
 });
+
+test('floating chat gives history the available space and keeps the composer in reach', async ({ authenticatedPage: page }) => {
+  await setup(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const messages = Array.from({ length: 40 }, (_, i) => ({
+    id: String(i), role: i % 2 ? 'assistant' : 'user', createdAt: new Date(1700000000000 + i * 1000).toISOString(),
+    content: i === 0 ? 'First ' + 'x'.repeat(160) : i % 2 ? 'I checked the totals. Revenue grew by 8% compared with last quarter.\n\nThe biggest change came from renewals.' : 'Can you check the quarterly report?',
+  }));
+  await page.route(`**/api/sessions/${controller}/messages**`, route => json(route, 200, { messages }));
+  await page.goto('/chat?session=sess-1');
+  await page.getByRole('button', { name: 'Open Octipus companion' }).click();
+  const panel = page.getByRole('dialog', { name: 'Octipus companion' });
+  const log = panel.getByRole('log');
+  const composer = panel.getByRole('textbox');
+  await expect(log.getByText(/^I checked/).last()).toBeInViewport();
+  expect(await log.evaluate(el => el.clientHeight)).toBeGreaterThan(450);
+  expect(await panel.evaluate(el => el.clientWidth)).toBeGreaterThan(630);
+  await log.evaluate(el => { el.scrollTop = 0; });
+  await expect(log.getByText(/^First/)).toBeInViewport();
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await panel.getByRole('button', { name: 'Latest' }).click();
+  await expect(log.getByText(/^I checked/).last()).toBeInViewport();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(log.getByText(/^I checked/).last()).toBeInViewport();
+  expect(await log.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+});

@@ -1,10 +1,7 @@
 'use client';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
 import { characters, useDesktopCompanion } from './desktop-presence-store';
 import { CompanionAvatar } from './companion-avatar';
-import { api } from '@/lib/api';
-import type { CompanionAppearance } from '../../../src/shared/companion';
 import { CompanionSupervisionSwitch } from '@/components/desktop/companion-supervision-switch';
 import { useAuth } from '@/lib/auth-context';
 import { useWorkspace } from '@/lib/workspace-context';
@@ -13,11 +10,6 @@ export function DesktopPresenceControls() {
   const companion = useDesktopCompanion();
   const { user } = useAuth();
   const { activeWorkspace } = useWorkspace();
-  const { data: persona } = useQuery({
-    queryKey: ['persona', 'me'],
-    queryFn: () => api.get<{ appearance?: CompanionAppearance }>('/persona'),
-    enabled: !!user,
-  });
   const companionScope = user && activeWorkspace?.kind === 'personal' ? `${user.id}/${activeWorkspace.id}` : null;
   return <fieldset className="space-y-3 rounded-xl border border-outline-variant p-4">
       <legend>Desktop companion</legend>
@@ -36,13 +28,13 @@ export function DesktopPresenceControls() {
       </label>
       <fieldset className="space-y-2">
         <legend className="text-sm">Character on this device</legend>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {(['account', ...characters] as const).map(character => (
+        <div className="grid grid-cols-3 gap-2">
+          {characters.map(character => (
             <label key={character} className="studio-character-option">
               <input type="radio" name="studio-companion-character" checked={companion.character === character}
                 onChange={() => companion.setCharacter(character)} />
-              <CompanionAvatar own character={character} appearance={persona?.appearance} size={44} />
-              <span>{character === 'account' ? 'Saved appearance' : character[0].toUpperCase() + character.slice(1)}</span>
+              <CompanionAvatar own character={character} animated={companion.motion} size={44} />
+              <span>{character[0].toUpperCase() + character.slice(1)}</span>
             </label>
           ))}
         </div>

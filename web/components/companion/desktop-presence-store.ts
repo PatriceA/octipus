@@ -14,10 +14,10 @@ interface CompanionPresence {
   setMotion: (enabled: boolean) => void;
   setUpdates: (enabled: boolean) => void;
   setWorkspaceDisabled: (key: string, disabled: boolean) => void;
-  character: CompanionCharacterPreference;
+  character: CompanionCharacter;
   position: CompanionPosition;
   setShown: (shown: boolean) => void;
-  setCharacter: (character: CompanionCharacterPreference) => void;
+  setCharacter: (character: CompanionCharacter) => void;
   setPosition: (position: CompanionPosition) => void;
   resetPosition: () => void;
 }
@@ -32,11 +32,18 @@ export const useDesktopCompanion = create<CompanionPresence>()(
     setWorkspaceDisabled: (key, disabled) => set(state => ({
       disabledWorkspaces: { ...state.disabledWorkspaces, [key]: disabled },
     })),
-    character: 'account',
+    character: 'pebble',
     position: defaultPosition,
     setShown: shown => set({ shown }),
     setCharacter: character => set({ character }),
     setPosition: position => set({ position }),
     resetPosition: () => set({ position: defaultPosition }),
-  }), { name: 'octipus-desktop-companion' }),
+  }), {
+    name: 'octipus-desktop-companion',
+    version: 1,
+    migrate: stored => {
+      const previous = stored as Partial<CompanionPresence>;
+      return { ...previous, character: characters.find(value => value === previous?.character) ?? 'pebble' };
+    },
+  }),
 );

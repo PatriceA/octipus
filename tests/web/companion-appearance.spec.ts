@@ -46,7 +46,7 @@ test('preview, save and reload appearance; replies opened from the desktop compa
   await expect(preview).toHaveAttribute('data-color', 'coral');
   await page.locator('[aria-labelledby="companion-appearance-title"]').screenshot({ path: '/tmp/octipus-companion-appearance.png' });
   const bubble = page.getByRole('button', { name: 'Open Octipus companion' });
-  await expect(bubble.locator('img')).toHaveAttribute('src', '/companions/ribbon-coral.webp');
+  await expect(bubble.locator('img')).toHaveAttribute('data-character', 'pebble');
   await bubble.click();
   const companion = page.getByRole('dialog', { name: 'Octipus companion' });
   await companion.getByRole('link', { name: 'Open full chat' }).click();
@@ -79,6 +79,7 @@ test('failed saves keep the draft, discard restores saved choices, reduced motio
 
 test('the device character stays consistent from the picker to the bubble and personal chat', async ({ authenticatedPage: page }) => {
   await stubGateway(page);
+  await page.addInitScript(() => localStorage.getItem('octipus-desktop-companion') || localStorage.setItem('octipus-desktop-companion', JSON.stringify({ version: 0, state: { character: 'account', motion: false } })));
   await page.route('**/api/persona', route => json(route, 200, { ...persona, appearance: { form: 'ribbon', color: 'coral' } }));
   await page.route('**/api/sessions/sess-1/messages**', route => json(route, 200, {
     messages: [{ id: 'existing-reply', role: 'assistant', content: 'Release notes are ready.', createdAt: new Date().toISOString() }],
@@ -86,6 +87,10 @@ test('the device character stays consistent from the picker to the bubble and pe
   await page.goto('/settings?tab=appearance');
   const character = page.getByRole('group', { name: 'Character on this device' });
   const bubble = page.getByRole('button', { name: 'Open Octipus companion' }).locator('img');
+  await expect(character.getByRole('radio')).toHaveCount(3);
+  await expect(character.getByRole('radio', { name: 'Saved appearance' })).toHaveCount(0);
+  await expect(character.getByRole('radio', { name: 'Pebble' })).toBeChecked();
+  await expect(bubble).toHaveAttribute('src', '/desktop-companion/pebble/still.png');
   await character.getByRole('radio', { name: 'Pip', exact: true }).check();
   await expect(bubble).toHaveAttribute('src', '/desktop-companion/pip/still.png');
 
@@ -95,6 +100,6 @@ test('the device character stays consistent from the picker to the bubble and pe
   await expect(bubble).toHaveAttribute('src', '/desktop-companion/pip/still.png');
 
   await page.goto('/settings?tab=appearance');
-  await character.getByRole('radio', { name: 'Saved appearance' }).check();
-  await expect(bubble).toHaveAttribute('src', '/companions/ribbon-coral.webp');
+  await character.getByRole('radio', { name: 'Inky' }).check();
+  await expect(bubble).toHaveAttribute('data-character', 'inky');
 });

@@ -41,10 +41,11 @@
 }
 
 .desktop-companion-dialog {
-  inset: auto max(0.75rem, env(safe-area-inset-right)) calc(4.5rem + env(safe-area-inset-bottom)) auto;
-  width: min(25rem, calc(100vw - 1.5rem));
+  inset: auto max(0.75rem, env(safe-area-inset-right)) max(0.75rem, env(safe-area-inset-bottom)) auto;
+  width: min(44rem, calc(100vw - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)));
   max-width: none;
-  max-height: min(35rem, calc(100dvh - 5.5rem));
+  --reader-height: min(58rem, calc(100dvh - 1.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-height: var(--reader-height);
   margin: 0;
   overflow: auto;
   border: 1px solid var(--color-outline-variant);
@@ -61,4 +62,46 @@
   .desktop-companion-rail {
     bottom: calc(4.7rem + env(safe-area-inset-bottom));
   }
+}
+
+.companion-reader {
+  display: grid;
+  height: calc(var(--reader-height) - 2px);
+  grid-template-rows: auto minmax(8rem, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.companion-reader-header {
+  padding: 0.75rem 1rem;
+  max-height: 32dvh;
+  overflow: auto;
+  border-bottom: 1px solid var(--color-outline-variant);
+}
+.companion-reader-history {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  height: 100%;
+  padding: 1.25rem clamp(1rem, 3vw, 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--color-surface);
+  font-size: 1rem;
+  line-height: 1.65;
+}
+.companion-reader-question, .companion-reader-answer { flex: none; }
+.companion-reader-question {
+  align-self: flex-end;
+  max-width: 88%;
+  padding: 0.7rem 1rem;
+  border-radius: 1rem 1rem 0.25rem 1rem;
+  background: var(--color-primary-container);
+  color: var(--color-on-primary-container);
+}
+.companion-reader-answer strong { color: var(--color-primary); }
+.companion-reader-compose { padding: 0.75rem 1rem; }
+.companion-reader-compose [role=alert] { max-height: 16dvh; overflow: auto; }
+@media (max-height: 32rem) {
+  .companion-reader-header, .companion-reader-compose { padding-block: 0.35rem; }
+  .companion-reader-compose textarea { height: 2.75rem; }
 }
