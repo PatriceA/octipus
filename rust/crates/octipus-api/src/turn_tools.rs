@@ -266,9 +266,7 @@ struct Tools {
     segment: Option<String>,
     /// `workspace.*` settings, for the spill's save path.
     workspace: WorkspaceConfig,
-    email: bool,
-    /// Nobody can answer an ASK of this turn.
-    unattended: bool,
+    mode: ExecutionMode,
     /// `context.space`: the turn runs in a shared space (a room turn), so
     /// the approval route takes the space branch for its requester.
     space: Option<octipus_tools::space_route::SpaceScope>,
@@ -1372,7 +1370,28 @@ pub(crate) async fn run_shell_checked(
 /// # Errors
 /// No database, settings or vault to build the groups from.
 pub async fn executor(state: &Arc<AppState>, turn: Turn) -> Result<ToolExecutor, String> {
-    executor_with_mode(state, turn, false, false).await
+    executor_with_mode(state, turn, ExecutionMode::default()).await
+}
+
+fn refused_executor(email: bool) -> ToolExecutor {
+    let reason = crate::routes::tools::EXTENSION_HOOKS_REFUSAL;
+    Arc::new(move |name: &str, _args: Value| {
+        if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
+            return None;
+        }
+        let error = format!("Tool \"{name}\" refused: {reason}.");
+        (name.contains("__") || META_TOOLS.contains(&name)).then(|| {
+            Box::pin(async move { Err(error) })
+                as futures_util::future::BoxFuture<'static, Result<String, String>>
+        })
+    })
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ExecutionMode {
+    pub email: bool,
+    pub unattended: bool,
+    pub companion_question: bool,
 }
 
 /// Whether the turn may change no file, for as long as it lasts: `/plan` takes
@@ -1389,40 +1408,30 @@ async fn planning(db: &PgPool, turn: &Turn) -> Result<bool, String> {
 pub(crate) async fn executor_with_mode(
     state: &Arc<AppState>,
     turn: Turn,
-    email: bool,
-    unattended: bool,
+    mode: ExecutionMode,
 ) -> Result<ToolExecutor, String> {
-    let db = &state.native;
-    let native = db.as_ref().ok_or("native route without a database")?;
+    let email = mode.email;
+    let native = state
+        .native
+        .as_ref()
+        .ok_or("native route without a database")?;
     let settings = native
         .settings()
         .current()
         .await
         .ok_or("settings unavailable")?;
-    let service = &settings.service;
     // Execution environments are resolved by Tools::environment on every
     // call, in-process plugin hooks by `with_hooks`. A trusted JavaScript
     // extension's `octi.hook` never runs here (D14): refused, not skipped.
-    let refusal = crate::routes::tools::trusted_extensions(native, service)
-        .then_some(crate::routes::tools::EXTENSION_HOOKS_REFUSAL);
-    if let Some(reason) = refusal {
-        return Ok(Arc::new(move |name: &str, _args: Value| {
-            if email && !octipus_agent::service::EMAIL_TOOLS.contains(&name) {
-                return None;
-            }
-            let error = format!("Tool \"{name}\" refused: {reason}.");
-            (name.contains("__") || META_TOOLS.contains(&name)).then(|| {
-                Box::pin(async move { Err(error) })
-                    as futures_util::future::BoxFuture<'static, Result<String, String>>
-            })
-        }));
+    if crate::routes::tools::trusted_extensions(native, &settings.service) {
+        return Ok(refused_executor(email));
     }
     let planning = planning(&native.db, &turn).await?;
     let caps = crate::routes::topics::media_capabilities(&native.db).await;
     let standalone = crate::root_tools::standalone_web_tools(&native.db, &turn.role, &caps).await;
     let mut tools = build_runtime(state, native, &settings, turn, email).await?;
-    tools.unattended |= unattended;
-    if tools.turn.asked != Asked::Nobody && !tools.unattended {
+    tools.apply_mode(mode);
+    if tools.turn.asked != Asked::Nobody && !tools.mode.unattended {
         // Here, not with the other groups: monitors and direct calls build
         // those too, and this one is only for a conversation of a person.
         let on = settings.modules_enabled.iter().any(|m| m == "protection");
@@ -1584,8 +1593,11 @@ async fn runtime_of(
         groups,
         segment,
         workspace: crate::routes::tools::workspace_config(&settings.service),
-        unattended: email || matches!(turn.trigger.as_str(), "monitor" | "schedule"),
-        email,
+        mode: ExecutionMode {
+            companion_question: false,
+            unattended: email || matches!(turn.trigger.as_str(), "monitor" | "schedule"),
+            email,
+        },
         space,
         space_run,
         person_waiting: false,
@@ -1943,6 +1955,13 @@ pub(crate) async fn mcp_specs(
 }
 
 impl Tools {
+    fn apply_mode(&mut self, mode: ExecutionMode) {
+        // A delegation can ask the owner a question. Execution stays unattended.
+        self.mode.companion_question =
+            mode.companion_question && !mode.email && !mode.unattended && self.turn.root;
+        self.mode.unattended |= mode.unattended;
+    }
+
     /// A plugin package's tool called by this turn's agent, judged as every
     /// other MCP tool of the turn, with the host token a tool call of the
     /// user's own agent gets (`hostCallKind` `agent`: trigger `user`, a session).
@@ -2045,7 +2064,7 @@ impl Tools {
         };
         octipus_tools::flow_guard::Mode {
             off,
-            email: self.email,
+            email: self.mode.email,
         }
     }
 
@@ -2204,13 +2223,17 @@ impl Tools {
     ) -> Result<String, String> {
         let secret = name == crate::secret_requests::TOOL;
         if secret || name == "request_user_approval" {
+            if self.turn.trigger == "monitor" && self.mode.companion_question && !secret {
+                let args = args.as_object().cloned().unwrap_or_default();
+                return self.ask_user_approval(&self.agent_id(), &args).await;
+            }
             if self.turn.trigger == "monitor" {
                 return Err(
                     "This monitor is unattended. Report what still needs the user's approval."
                         .into(),
                 );
             }
-            if self.unattended && !self.background_asks().await? {
+            if self.mode.unattended && !self.background_asks().await? {
                 return Err(
                     "Nobody can answer in this turn. Report what still needs the user's approval."
                         .into(),
@@ -2515,7 +2538,7 @@ impl Tools {
             attended: if self.person_waiting {
                 Some(true)
             } else {
-                self.unattended.then_some(false)
+                self.mode.unattended.then_some(false)
             },
             trigger: t.trigger.clone(),
             metadata: stage_metadata(&agent_id),

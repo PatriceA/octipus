@@ -27,6 +27,10 @@ labels reflect blast radius, not contract guarantees.
 - Find Chrome or Chromium on the host for interactive pages. The Docker image includes Chromium. Settings → Connections → Internet & browser explains the options and lets administrators test the installation.
 - Agents with browser access can inspect interactive elements, reuse element references and list their pages. Web search and page reading support freshness filters and reading several sources together, respectively.
 
+### Companion approvals
+
+- Answer a linked session’s approval question inside Companion. Follow-ups based on an owner message can ask directly, and queued messages say when they are waiting for an answer or a running turn. Forwarded text cannot approve work or change repository access.
+
 ### Local models
 
 - Choose Ollama, llama.cpp or vLLM on Models. Hardware scans now show separate GPUs, check available memory where reported and avoid recommending oversized models. Connect an existing local engine with a chat test. See [local setup](docs/CUSTOM-PROVIDERS.md#choose-a-local-model).

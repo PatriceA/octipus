@@ -12,6 +12,7 @@ import { useGatewayStatus } from '@/lib/gateway-context';
 import { FreshConversation } from '@/components/chat/fresh-conversation';
 import { useWorkspace } from '@/lib/workspace-context';
 import { SessionLink } from './session-link';
+import { CompanionApproval } from './companion-approval';
 import { CompanionAvatar } from '@/components/companion/companion-avatar';
 import { type CompanionPosition, useDesktopCompanion } from '@/components/companion/desktop-presence-store';
 import type { CompanionAppearance } from '../../../src/shared/companion';
@@ -153,6 +154,7 @@ function Companion({ workspaceId }: { workspaceId: string }) {
           <button type="button" aria-label="Close companion" className="rounded-lg p-2 hover:bg-surface-container-high" onClick={() => setOpen(false)}><X size={18} aria-hidden /></button>
           </div>
         </div>
+        {open && <CompanionApproval sessions={sessions} workspaceId={workspaceId} close={() => setOpen(false)} />}
         {updates && snapshot.isError && <p role="status" className="text-sm text-on-surface-variant">Session overview could not refresh.</p>}
         {blockers.length > 0 && <section aria-label="Sessions needing attention" className="space-y-1">
           <h3 className="text-sm font-semibold">Needs attention</h3>

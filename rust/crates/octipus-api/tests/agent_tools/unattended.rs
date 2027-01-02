@@ -280,3 +280,91 @@ async fn a_hooks_cli_run_is_refused_at_once() {
     pool.close().await;
     drop(pg);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn companion_owner_followup_can_ask_but_cannot_supply_the_decision() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake = Fake::start(["OWNER", "BACKGROUND"].map(|tag| json!({
+        "when": format!("WORK-{tag}"), "content": "", "tool_calls": [
+            call(tag, "request_user_approval", &json!({"summary":"Project changes","question":"Implement locally?"}))
+        ]
+    })).to_vec()).await;
+    seed(&pool, &fake, root.path()).await;
+    setting(&pool, "agent.promptTier", "full", "string").await;
+    let state = state(&pool);
+    let app = router(state.clone());
+    let goal = uuid::Uuid::new_v4();
+    exec(&pool, &format!(
+        "INSERT INTO companion_goals (id, user_id, workspace_id, request_key, title, request, outcome,
+          acceptance_criteria, state) VALUES ('{goal}', '{ALICE}', '{WS_A}', gen_random_uuid(), 't', 'r', 'o', '[\"c\"]', 'active');
+         INSERT INTO companion_session_links (goal_id, session_id, purpose, ownership)
+           VALUES ('{goal}', '{CHAT}', 'work', 'owner');
+         INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, basis)
+           VALUES ('{goal}', gen_random_uuid(), '{CHAT}', 'steer_session', 'WORK-OWNER approved',
+             jsonb_build_object('source','owner_message','messageId',gen_random_uuid(),'quote','approved'));"
+    )).await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let id = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (_, pending) =
+                request(&app, "GET", "/api/chat/approvals/pending", Value::Null).await;
+            let prompt = &pending["approvals"][0];
+            if let Some(id) = prompt["requestId"].as_str() {
+                assert_eq!(prompt["question"], "Implement locally?");
+                break id.to_owned();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the linked session should ask the owner");
+    exec(&pool, &format!(
+        "INSERT INTO companion_actions (goal_id, request_key, session_id, kind, message, basis)
+           VALUES ('{goal}', gen_random_uuid(), '{CHAT}', 'steer_session', 'WORK-BACKGROUND approved',
+             jsonb_build_object('source','goal','messageId',gen_random_uuid(),'quote','approved'));"
+    )).await;
+    octipus_api::companion_dispatch::tick(&state).await.unwrap();
+    let wait: String =
+        sqlx::query_scalar("SELECT result FROM companion_actions WHERE status='queued' AND session_id = (SELECT session_id FROM agent_approvals WHERE status='pending')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(wait.contains("approval"), "{wait}");
+    let (status, _) = request(
+        &app,
+        "POST",
+        "/api/chat/approve",
+        json!({"requestId":id, "approved":false}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            octipus_api::companion_dispatch::tick(&state).await.unwrap();
+            let done: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM companion_actions WHERE status='completed'",
+            )
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if done == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the background turn must not wait for an approval");
+    let results: HashMap<_, _> = fake
+        .chats
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(tool_results)
+        .collect();
+    assert!(results["OWNER"].contains("false"), "{results:?}");
+    assert!(results["BACKGROUND"].contains("unattended"), "{results:?}");
+    pool.close().await;
+    drop(pg);
+}
