@@ -1178,7 +1178,10 @@ async fn run_child(
     // personal-only tools go, and a depth-2 child holds no more than its
     // parent (`resolveChildTools`).
     let scope = ScopeContext {
-        plan_mode: crate::swarm_ext::plan_mode(&caller.db, &caller.session_id).await,
+        // Unknown counts as on: nothing is changed by mistake.
+        plan_mode: crate::swarm_ext::plan_mode(&caller.db, &caller.session_id)
+            .await
+            .unwrap_or(true),
         space,
         // No turn runs natively with the `listen` trigger (listen runs no
         // agent turn here), so no parent is a listen turn: nothing to pass.
@@ -1218,7 +1221,7 @@ async fn run_child(
         .iter()
         .map(|t| t.tool_id.clone().unwrap_or_else(|| t.name.clone()))
         .collect();
-    if crate::agent_host::on_own_hardware(&row) {
+    if row.provider != "cli" {
         specs.extend(direct_tools(&registered).iter().map(CatalogTool::spec));
     }
     let registered: Vec<String> = registered.into_iter().map(|t| t.name).collect();

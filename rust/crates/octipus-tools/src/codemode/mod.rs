@@ -56,7 +56,7 @@ const ABORTED: &str = "This operation was aborted";
 
 /// The tool description, static so it stays inside the cacheable prefix.
 pub const DESCRIPTION: &str = concat!(
-    "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Use this for single calls too. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n",
+    "Run a JavaScript script that calls your tools. Tool definitions are loaded on demand: use searchTools and describeTool inside a script to find a tool and learn its arguments, then call it through tools. Call a listed tool without it. Only what the script outputs comes back to you; chain calls, run independent calls in parallel (Promise.all), or filter large results before returning them.\n",
     "\n",
     "`code` is raw JavaScript (no markdown fence), run as the body of an async function in a sandbox with no network, filesystem, timers or modules — only these:\n",
     "- `await tools.<name>(args)` calls a registered tool, including tools whose schemas are omitted from the initial list, e.g. `tools.filesystem__read_file({ path })`. Resolves to the tool result; rejects with its error.\n",

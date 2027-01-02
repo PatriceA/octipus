@@ -10,21 +10,11 @@ pub const EXPERIMENTS_ENV: &str = "OCTIPUS_EXPERIMENTS";
 
 /// The active experiments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools)] // independent switches, no state machine
 pub struct Variants {
-    /// `route-guidance`: the prompt names the file and shell route the model
-    /// really has, and what skill tools are for.
-    pub route_guidance: bool,
-    /// `direct-tools`: hosted models see the file and shell tools a local
-    /// model sees; implies the guidance text for them.
-    pub direct_tools: bool,
     /// `recovery`: invalid calls are answered before they run, deterministic
     /// failures are not repeated, a transient failed read is retried once and
     /// a failed script reports what it completed.
     pub recovery: bool,
-    /// `slim-prompt`: delegation, waiting and routing details come with the
-    /// messages that need them instead of in every system prompt.
-    pub slim_prompt: bool,
 }
 
 impl Variants {
@@ -37,10 +27,7 @@ impl Variants {
         let mut unknown = Vec::new();
         for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
             match name {
-                "route-guidance" => v.route_guidance = true,
-                "direct-tools" => v.direct_tools = true,
                 "recovery" => v.recovery = true,
-                "slim-prompt" => v.slim_prompt = true,
                 other => unknown.push(other),
             }
         }
@@ -71,15 +58,7 @@ impl Variants {
     /// The names of the active experiments, as [`Self::parse`] reads them.
     #[must_use]
     pub fn names(self) -> Vec<&'static str> {
-        [
-            (self.route_guidance, "route-guidance"),
-            (self.direct_tools, "direct-tools"),
-            (self.recovery, "recovery"),
-            (self.slim_prompt, "slim-prompt"),
-        ]
-        .into_iter()
-        .filter_map(|(on, name)| on.then_some(name))
-        .collect()
+        self.recovery.then_some("recovery").into_iter().collect()
     }
 }
 
@@ -88,17 +67,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_switch_is_independent_and_an_unknown_name_is_an_error() {
+    fn names_read_back_and_an_unknown_one_is_an_error() {
         assert_eq!(Variants::parse(" , ").unwrap(), Variants::default());
-        for name in ["route-guidance", "direct-tools", "recovery", "slim-prompt"] {
-            assert_eq!(Variants::parse(name).unwrap().names(), [name]);
-        }
-        let two = Variants::parse("recovery, slim-prompt").unwrap();
-        assert_eq!(two.names(), ["recovery", "slim-prompt"]);
+        assert_eq!(Variants::parse(" recovery,").unwrap().names(), ["recovery"]);
         assert!(
-            Variants::parse("recovery,slim")
+            Variants::parse("recovery,direct-tools")
                 .unwrap_err()
-                .contains("slim")
+                .contains("direct-tools")
         );
     }
 }

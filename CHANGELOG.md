@@ -34,9 +34,15 @@ labels reflect blast radius, not contract guarantees.
 - Recorded runs now include the serving upstream, billed cost, cached and
   reasoning tokens, error class and batch position, and the calls made inside
   a codemode script. Values a provider does not report stay `null`.
+- Every model except a CLI agent now has the file and shell tools in its tool
+  list and calls them directly, also in sub-agents. Scripts (`codemode`) remain
+  for work of several steps and for all other tools.
+- Plan mode now refuses the tools that change files, as `/plan` says. Before,
+  only the agents it delegated to were held to that.
+- The general agent's instructions name the tools that store a fact correctly.
 - `OCTIPUS_EXPERIMENTS` and `OCTIPUS_OPENROUTER_ONLY` switch on experimental
-  tool routing, error recovery, a smaller prompt and a fixed OpenRouter
-  upstream for comparisons. All are off by default (docs/CONFIGURATION.md).
+  error recovery and a fixed OpenRouter upstream for comparisons. Both are off
+  by default (docs/CONFIGURATION.md).
 
 ### Documents
 

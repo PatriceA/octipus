@@ -638,10 +638,9 @@ const DIRECT_TOOLS: [&str; 6] = [
     "shell__run",
 ];
 
-/// The file and shell tools among `registered` that a model on the user's own
-/// hardware is shown next to codemode. Finding them first costs such a model
-/// several calls per task, their schemas about 1000 tokens that its server
-/// keeps in the prompt cache.
+/// The file and shell tools among `registered`. Every model is shown them next
+/// to codemode, except a CLI agent, which has its own: finding them first cost
+/// several calls per task, their schemas are about 1000 cached tokens.
 #[must_use]
 pub fn direct_tools(registered: &[CatalogTool]) -> Vec<CatalogTool> {
     DIRECT_TOOLS
@@ -651,67 +650,30 @@ pub fn direct_tools(registered: &[CatalogTool]) -> Vec<CatalogTool> {
         .collect()
 }
 
-/// How this turn reaches files and commands, from the tools it registered and
-/// shows: called by name when they are shown, through codemode when only that
-/// is. Empty when it has none of them.
+/// How this turn reaches files and commands: the [`direct_tools`] it is shown,
+/// by name. Empty when it is shown none.
 #[must_use]
-pub fn file_route(shown: &[CatalogTool], registered: &[CatalogTool]) -> String {
-    let is_shown = |name: &str| shown.iter().any(|t| t.name == name);
-    let have = direct_tools(registered);
-    let direct: Vec<String> = have
+pub fn file_route(shown: &[CatalogTool]) -> String {
+    let names: Vec<String> = direct_tools(shown)
         .iter()
-        .filter(|t| is_shown(&t.name))
         .map(|t| format!("`{}`", t.name))
         .collect();
-    if !direct.is_empty() {
-        return format!(
-            "For files and commands of the task call {} by name; they are in your tool list and need no lookup or script.",
-            direct.join(", ")
-        );
-    }
-    if have.is_empty() || !is_shown(&CATALOG.codemode.name) {
+    if names.is_empty() {
         return String::new();
     }
-    let calls: Vec<String> = have
-        .iter()
-        .map(|t| {
-            let required: Vec<&str> = t
-                .parameters
-                .get("required")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .collect();
-            if required.is_empty() {
-                format!("`tools.{}({{}})`", t.name)
-            } else {
-                format!("`tools.{}({{ {} }})`", t.name, required.join(", "))
-            }
-        })
-        .collect();
     format!(
-        "Files and commands of the task are reached through `{}`, with {}; these names and required arguments are complete, so call them without a lookup.",
-        CATALOG.codemode.name,
-        calls.join(", ")
+        "For files and commands of the task call {} by name; they are in your tool list and need no lookup or script.",
+        names.join(", ")
     )
 }
 
 /// The `route-guidance` block: [`file_route`], batching, and what the skill
 /// tools are for when the turn has them.
-fn route_guidance(shown: &[CatalogTool], registered: &[CatalogTool]) -> String {
-    let route = file_route(shown, registered);
+fn route_guidance(shown: &[CatalogTool]) -> String {
+    let route = file_route(shown);
     if route.is_empty() {
         return String::new();
     }
-    let direct = direct_tools(registered)
-        .iter()
-        .any(|t| shown.iter().any(|s| s.name == t.name));
-    let batch = if direct {
-        "Reads whose paths you know go out together, as several calls in one turn."
-    } else {
-        "Reads whose paths you know go in one script, with `Promise.all`."
-    };
     let skills: Vec<String> = shown
         .iter()
         .filter(|t| crate::tool_errors::skill_tool(&t.name))
@@ -725,53 +687,9 @@ fn route_guidance(shown: &[CatalogTool], registered: &[CatalogTool]) -> String {
             skills.join(", ")
         )
     };
-    format!("\n\n## FILE AND COMMAND ROUTE\n\n- {route}\n- {batch}{skills}")
-}
-
-// ── guidance loaded on demand (the `slim-prompt` experiment) ───────────────
-
-/// Role sections that only some messages need, and the words that ask for
-/// them, in English and German.
-const ON_DEMAND: [(&str, &str); 2] = [
-    (
-        "## WAITING FOR BACKGROUND WORK",
-        r"\b(monitor\w*|wait|watch|notify|deploy\w*|pipelines?|background|poll\w*|jenkins|ci|schedul\w*|remind\w*|later|tomorrow|every\s+(day|week|hour|morning)|daily|weekly|cron|wart\w*|überwach\w*|erinner\w*|morgen|täglich|wöchentlich|später|sobald|termin\w*)\b",
-    ),
-    (
-        "## ROUTING WITHIN THIS ROLE",
-        r"\b(my|mine|our|who|remember|save|notes?|store|don'?t\s+forget|to-?dos?|profiles?|contacts?|birthday|skills?|artifacts?|art_\w*|dashboards?|browsers?|tabs?|screenshots?|web\s?(site|page)s?|go\s+to|open|log\s?in|https?|mein\w*|unser\w*|wer|merk\w*|speicher\w*|notiz\w*|vergiss|aufgaben?|geburtstag|seite|öffne)\b",
-    ),
-];
-
-/// The words that ask for the delegation details. The policy itself
-/// ([`build_delegation_policy`]) is always there.
-const DELEGATION_WORDS: &str = r"\b(delegat\w*|sub-?agents?|agents?|spawn\w*|swarm|specialists?|experts?|parallel|pipelines?|child(ren)?|research|investigat\w*|review\w*|audit\w*|analy[sz]\w*|assess\w*|evaluat\w*|compare|comparison|security|architect\w*|refactor\w*|migrat\w*|report|delegier\w*|agenten|spezialist\w*|recherch\w*|untersuch\w*|prüf\w*|analysier\w*|vergleich\w*|bewert\w*)\b";
-
-/// Whether a turn may leave out what its message does not ask for: a coding
-/// task or a simple message. Everything else gets the full text.
-fn may_omit(lane: &str, c: &Classification) -> bool {
-    c.kind != "ambiguous" && (lane == "build" || c.complexity == Some("simple"))
-}
-
-fn asks_for(message: &str, words: &str) -> bool {
-    JsRegex::new(words, "i").test(message)
-}
-
-/// `role` without the [`ON_DEMAND`] sections, and those sections.
-fn split_on_demand(role: &str) -> (String, Vec<(&'static str, String)>) {
-    let mut kept = role.to_owned();
-    let mut cut = Vec::new();
-    for (heading, words) in ON_DEMAND {
-        let Some(start) = kept.find(&format!("\n{heading}\n")) else {
-            continue;
-        };
-        let end = kept[start + 1..]
-            .find("\n## ")
-            .map_or(kept.len(), |i| start + 1 + i);
-        cut.push((words, kept[start..end].trim().to_owned()));
-        kept.replace_range(start..end, "");
-    }
-    (kept, cut)
+    format!(
+        "\n\n## FILE AND COMMAND ROUTE\n\n- {route}\n- Reads whose paths you know go out together, as several calls in one turn.{skills}"
+    )
 }
 
 // ── the turn's decisions ──────────────────────────────────────────────────
@@ -1056,10 +974,9 @@ pub struct ComposeInput<'a> {
     pub closing: Option<&'a str>,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
-    /// The model runs on the user's own hardware: [`direct_tools`] are shown.
-    pub local: bool,
-    /// The experiments of this turn; none by default.
-    pub variants: crate::Variants,
+    /// The model is a CLI agent with file tools of its own: [`direct_tools`]
+    /// are not shown.
+    pub cli: bool,
     /// The model id and its context window.
     pub model: &'a str,
     pub context_window: Option<u64>,
@@ -1165,6 +1082,9 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
     let mut registered = registered_root_tools(lite, input.modules_on);
     let allowed = |t: &CatalogTool| input.companion_tools.is_none_or(|a| a.contains(&t.name));
     registered.retain(allowed);
+    if input.session_context.get("planMode") == Some(&Value::Bool(true)) {
+        registered.retain(|t| !crate::swarm::FILE_CHANGE_TOOLS.contains(&t.name.as_str()));
+    }
     // The supervisor's few tools are all shown (Node hands it the handlers
     // outright); a root's are the lazy path's advertised ones.
     let shown: Vec<CatalogTool> = if input.companion_tools.is_some() {
@@ -1179,18 +1099,14 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             .collect()
     } else {
         let mut shown = advertised_root_tools(&registered, input.capabilities);
-        if input.local || input.variants.direct_tools {
+        if !input.cli {
             shown.extend(direct_tools(&registered));
         }
         shown
     };
     let tools: Vec<ToolSpec> = shown.iter().map(CatalogTool::spec).collect();
-    // The supervisor's prompt is its controller's: no experiment touches it.
-    let variants = if input.companion_autonomy.is_some() || input.companion_tools.is_some() {
-        crate::Variants::default()
-    } else {
-        input.variants
-    };
+    // The supervisor's prompt is its controller's.
+    let supervisor = input.companion_autonomy.is_some() || input.companion_tools.is_some();
 
     // The turn tier, tagged for the inspector.
     let c = input.classification;
@@ -1245,27 +1161,6 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
             .or_else(|| role_prompt(ROOT_ROLE, false))
             .unwrap_or_default(),
     };
-    let slim = variants.slim_prompt && !lite;
-    let (base, mut on_demand) = if slim {
-        split_on_demand(&base)
-    } else {
-        (base, Vec::new())
-    };
-    if slim {
-        on_demand.push((
-            DELEGATION_WORDS,
-            include_str!("../../prompts/delegation-prompt.md")
-                .trim()
-                .to_owned(),
-        ));
-        // In the message, not the system prompt: what one message needs must
-        // not change the cached prefix of the conversation.
-        for (words, text) in on_demand {
-            if !may_omit(lane, c) || asks_for(input.message, words) {
-                push("role", "Guidance for this message", format!("\n\n{text}"));
-            }
-        }
-    }
     let hooked = if let Some(body) = base.strip_prefix(SECURITY_PREAMBLE) {
         format!("{SECURITY_PREAMBLE}{}{body}", input.persona_block)
     } else {
@@ -1290,15 +1185,10 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         &build_delegation_policy(lite),
         false,
     );
-    if variants.route_guidance || variants.direct_tools {
-        prompt.add(
-            role_tier,
-            "route-guidance",
-            &route_guidance(&shown, &registered),
-            false,
-        );
+    if !supervisor {
+        prompt.add(role_tier, "route-guidance", &route_guidance(&shown), false);
     }
-    if !lite && !slim {
+    if !lite {
         prompt.add(
             role_tier,
             "delegation-mechanics",
@@ -1406,7 +1296,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         turn_context: prompt.turn_text(),
         tools,
         registered_tool_count: registered.len(),
-        file_route: file_route(&shown, &registered),
+        file_route: file_route(&shown),
         lane,
         model: input.model.to_owned(),
         context_window: input.context_window,
@@ -1721,8 +1611,8 @@ pub struct RootModel<M> {
     pub provider: String,
     /// The lite prompt tier (`resolvePromptTier`).
     pub lite: bool,
-    /// [`ComposeInput::local`].
-    pub local: bool,
+    /// [`ComposeInput::cli`].
+    pub cli: bool,
     pub context_window: Option<u64>,
 }
 
@@ -1971,8 +1861,7 @@ impl<M: crate::ChatModel + 'static> super::RootAgentFactory for ComposingFactory
             spoken: plan.spoken,
             closing: plan.closing,
             lite: m.lite,
-            local: m.local,
-            variants: crate::Variants::active(),
+            cli: m.cli,
             model: &m.model,
             context_window: m.context_window,
             session_context: &plan.session.context,
@@ -2149,7 +2038,7 @@ mod tests {
     }
 
     #[test]
-    fn a_local_model_is_shown_the_file_and_shell_tools() {
+    fn the_file_and_shell_tools_exist_and_are_shown_once() {
         let registered = registered_root_tools(false, &[]);
         let names: Vec<String> = direct_tools(&registered)
             .into_iter()

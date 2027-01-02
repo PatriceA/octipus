@@ -479,6 +479,67 @@ fn tool_results(request: &Value) -> HashMap<String, String> {
         .collect()
 }
 
+/// `/plan` promises that nothing is changed: neither by a tool's own call, a
+/// near-miss name nor a script.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plan_mode_refuses_every_way_to_change_a_file() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let write = json!({"path": "planned.txt", "content": "no"});
+    let fake = Fake::start(vec![json!({"content": "", "tool_calls": [
+        call("direct", "filesystem__write_file", &write),
+        call("near", "write_file", &write),
+        call("script", "codemode", &json!({"code": format!("return await tools.filesystem__write_file({write});")})),
+        call("read", "filesystem__list_directory", &json!({"path": "."})),
+    ]})])
+    .await;
+    seed(&pool, &fake, root.path()).await;
+    exec(
+        &pool,
+        &format!("UPDATE sessions SET context = coalesce(context, '{{}}') || '{{\"planMode\":true}}' WHERE id = '{CHAT}'"),
+    )
+    .await;
+    let (status, body) = chat(&router(state(&pool)), "write planned.txt").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let chats = fake.chats.lock().unwrap().clone();
+    assert!(
+        !chats[0]["tools"]
+            .to_string()
+            .contains("filesystem__write_file")
+    );
+    let results = tool_results(&chats[1]);
+    for id in ["direct", "near", "script"] {
+        assert!(!results[id].contains(STUB), "{id}: {}", results[id]);
+    }
+    assert!(
+        results["script"].contains("plan mode"),
+        "{}",
+        results["script"]
+    );
+    assert!(
+        !results["read"].contains("plan mode"),
+        "{}",
+        results["read"]
+    );
+    let written: Vec<_> = walkdir(root.path())
+        .into_iter()
+        .filter(|p| p.ends_with("planned.txt"))
+        .collect();
+    assert!(written.is_empty(), "{results:?}");
+
+    // A pipeline stage of the same conversation runs an approved plan.
+    for (stage, refused) in [(false, true), (true, false)] {
+        let _scope = stage
+            .then(|| octipus_api::turn_tools::stage_scope("agent-1", "pipe-1", None, None, None));
+        let run = executor(&state(&pool), turn()).await.unwrap();
+        let out = run("filesystem__write_file", write.clone()).unwrap().await;
+        let text = out.unwrap_or_else(|e| e);
+        assert_eq!(text.contains("plan mode"), refused, "stage {stage}: {text}");
+    }
+    pool.close().await;
+    drop(pg);
+}
+
 /// A root turn's calls to `knowledge`, `tasks` and `shell` (registered,
 /// reached by name on the lazy path) run natively through the middleware:
 /// real results, one run-log row each, and the knowledge query embedded by

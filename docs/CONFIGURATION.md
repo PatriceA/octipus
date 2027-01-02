@@ -160,7 +160,7 @@ Unset the variable and restart to go back.
 
 | Variable | Effect |
 |---|---|
-| `OCTIPUS_EXPERIMENTS` | Comma list. `route-guidance`: tell hosted models how to reach file tools, and that skill tools only serve registered skills. `direct-tools`: offer the six file tools directly, with the same permission checks. `recovery`: check calls before they run, refuse an identical repeat after a permanent failure, retry a safe read once after a transient one, and report what a failed script completed. `slim-prompt`: load notes, scheduling, browser and delegation guidance only when the message needs it. An unknown name is logged as an error and turns all of them off. |
+| `OCTIPUS_EXPERIMENTS` | Comma list. `recovery`: check calls before they run, refuse an identical repeat after a permanent failure, retry a safe read once after a transient one, and report what a failed script completed. An unknown name is logged as an error and turns all of them off. |
 | `OCTIPUS_OPENROUTER_ONLY` | An OpenRouter provider slug such as `cloudflare`. Chat requests go to it alone, with fallback off, whatever `provider` a model's own settings name. Every chat request of the process that uses OpenRouter is affected, including child agents and background work. |
 
 Each run records which of these were active, see [Observability](OBSERVABILITY.md).

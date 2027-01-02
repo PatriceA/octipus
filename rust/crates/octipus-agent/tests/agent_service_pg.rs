@@ -138,7 +138,8 @@ fn fake_model(url: &str) -> Result<RootModel<Provider>, String> {
         model_from_workspace: false,
         provider: "custom-openai".into(),
         lite: true,
-        local: false,
+        // The recording is older than the direct file tools.
+        cli: true,
         context_window: Some(128_000),
     })
 }

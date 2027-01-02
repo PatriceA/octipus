@@ -6,35 +6,30 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use octipus_agent::classifier::{Classification, classify_message};
-use octipus_agent::prompt::SECURITY_PREAMBLE;
+use octipus_agent::classifier::classify_message;
 use octipus_agent::service::compose::{ComposeInput, ComposedRoot, compose_root};
-use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool, Variants};
+use octipus_agent::{Agent, ChatModel, DEFAULT_TOOL_OUTPUT_SOFT_CAP, LoopConfig, Tool};
 use octipus_models::{
     ClassifiedError, Completion, Message, Request, Role, ToolCall, ToolSpec, Usage,
 };
 use serde_json::{Value, json};
 
-const PREFIX: &str = "Project directory (this is the current directory for the task; use absolute paths below it): /home/u/.octipus/workspace/users/8c2e/workspaces/default/files/eval-runs/50/x-1\n\n";
-const PING: &str = "Reply with exactly the word PONG and nothing else.";
 const FIX: &str = "The unit tests in this directory fail. Read README.md for the contract they\nencode, then fix ledger.py until `python3 -m unittest discover` passes with\nevery test green. Do not modify test_ledger.py or README.md — only ledger.py.";
-const MODULE: &str = "Read BRIEF.md. Write your implementation plan to PLAN.md first, then build what\nthe brief describes in this directory. Keep working until it is finished and you\nbelieve it is correct. Do not modify BRIEF.md.";
 
-fn compose_as(message: &str, class: &Classification, list: &str, lite: bool) -> ComposedRoot {
+fn compose(lite: bool, cli: bool, session: &Value) -> ComposedRoot {
     compose_root(&ComposeInput {
-        message,
-        classification: class,
+        message: FIX,
+        classification: &classify_message(FIX),
         guard_flags: &[],
         output_mode: "inline",
         output_forced: false,
         spoken: false,
         closing: None,
         lite,
-        local: false,
-        variants: Variants::parse(list).unwrap(),
+        cli,
         model: "m",
         context_window: Some(128_000),
-        session_context: &json!({}),
+        session_context: session,
         workspace_root: std::path::Path::new("/nonexistent/workspace"),
         persona_block: "",
         capabilities: &["skill_bundles"],
@@ -50,121 +45,39 @@ fn compose_as(message: &str, class: &Classification, list: &str, lite: bool) -> 
     })
 }
 
-fn compose(message: &str, list: &str) -> ComposedRoot {
-    compose_as(message, &classify_message(message), list, false)
-}
-
 fn names(c: &ComposedRoot) -> Vec<&str> {
     c.tools.iter().map(|t| t.name.as_str()).collect()
 }
 
-const DELEGATION: &str = "## DELEGATION\n";
-const WAITING: &str = "## WAITING FOR BACKGROUND WORK\n";
-const ROUTING: &str = "## ROUTING WITHIN THIS ROLE\n";
-
 #[test]
-fn guidance_names_only_the_route_the_turn_has() {
-    let control = compose(FIX, "");
-    let guided = compose(FIX, "route-guidance");
-    assert_eq!(names(&control), names(&guided), "same tools, other words");
-    assert!(!control.system_prompt.contains("FILE AND COMMAND ROUTE"));
-    let text = &guided.system_prompt;
-    assert!(text.contains("through `codemode`, with"), "{text}");
-    assert!(text.contains("`tools.filesystem__read_file({ path })`"));
-    assert!(text.contains("`tools.shell__run({ command })`"));
-    assert!(text.contains("`run_skill_script`") && text.contains("only serve registered skills"));
-
-    let direct = compose(FIX, "direct-tools");
-    let added: Vec<&str> = names(&direct)
-        .into_iter()
-        .filter(|n| !names(&control).contains(n))
-        .collect();
-    assert_eq!(added.len(), 6, "{added:?}");
-    for name in added {
-        assert!(
-            direct.system_prompt.contains(&format!("`{name}`")),
-            "{name}"
-        );
+fn every_model_but_a_cli_agent_is_shown_the_file_tools() {
+    for lite in [false, true] {
+        let root = compose(lite, false, &json!({}));
+        let cli = compose(lite, true, &json!({}));
+        let added: Vec<&str> = names(&root)
+            .into_iter()
+            .filter(|n| !names(&cli).contains(n))
+            .collect();
+        assert_eq!(added.len(), 6, "{added:?}");
+        for name in added {
+            assert!(root.system_prompt.contains(&format!("`{name}`")), "{name}");
+        }
+        assert!(!cli.system_prompt.contains("FILE AND COMMAND ROUTE"));
+        // What permissions and lookups read is the same.
+        assert_eq!(root.registered_tool_count, cli.registered_tool_count);
     }
-    assert!(!direct.system_prompt.contains("`tools.filesystem__"));
-    // The registered set, which permissions and lookups read, is the same.
-    assert_eq!(direct.registered_tool_count, control.registered_tool_count);
 }
 
 #[test]
-fn slim_moves_details_out_and_keeps_rules_and_tools() {
-    for message in [PING, FIX, MODULE] {
-        let message = format!("{PREFIX}{message}");
-        let (full, slim) = (compose(&message, ""), compose(&message, "slim-prompt"));
-        assert_eq!(names(&full), names(&slim));
-        for heading in [DELEGATION, WAITING, ROUTING] {
-            assert!(full.system_prompt.contains(heading));
-            assert!(!slim.system_prompt.contains(heading), "{heading}");
-            assert!(!slim.turn_context.contains(heading), "{heading}{message}");
-        }
-        let saved = full.system_prompt.len() - slim.system_prompt.len();
-        assert!(saved > 11_000, "{saved}");
-        assert!(slim.system_prompt.starts_with(SECURITY_PREAMBLE));
-        for kept in [
-            "OUTSIDE CONTENT:",
-            "USING VAULT CREDENTIALS:",
-            "## TOOLS\n",
-            "## CODING\n",
-            "## HONESTY\n",
-            "## Visible work plans",
-            "You hold real tools: finish bounded tasks yourself",
-            "Existing permissions still apply.",
-        ] {
-            assert!(slim.system_prompt.contains(kept), "{kept}");
+fn plan_mode_shows_no_tool_that_changes_files() {
+    for lite in [false, true] {
+        let plan = compose(lite, false, &json!({"planMode": true}));
+        assert!(names(&plan).contains(&"filesystem__read_file"));
+        for name in octipus_agent::swarm::FILE_CHANGE_TOOLS {
+            assert!(!names(&plan).contains(&name), "{name}");
+            assert!(!plan.file_route.contains(name), "{name}");
         }
     }
-}
-
-#[test]
-fn messages_that_need_the_details_get_them_and_share_one_prefix() {
-    let base = compose(PING, "slim-prompt").system_prompt;
-    for (message, want) in [
-        ("remind me tomorrow to call the bank", WAITING),
-        ("Erinnere mich morgen an den Termin", WAITING),
-        ("tell me when the deploy is done, monitor it", WAITING),
-        ("who is my wife", ROUTING),
-        ("save a note about the router", ROUTING),
-        ("Notiz: Router neu starten", ROUTING),
-        ("take a screenshot of example.com", ROUTING),
-        ("delegate this to a specialist", DELEGATION),
-        ("review src/main.rs for security bugs", DELEGATION),
-        ("Bitte recherchiere die Anbieter", DELEGATION),
-    ] {
-        let got = compose(message, "slim-prompt");
-        assert!(got.turn_context.contains(want), "{message}: {want}");
-        assert_eq!(got.system_prompt, base, "{message} changed the prefix");
-    }
-    // Unsure what the message is: nothing is left out.
-    let unsure = compose_as(
-        "hm",
-        &Classification::fixed("ambiguous", 0.1),
-        "slim-prompt",
-        false,
-    );
-    for heading in [DELEGATION, WAITING, ROUTING] {
-        assert!(unsure.turn_context.contains(heading), "{heading}");
-    }
-}
-
-#[test]
-fn every_switch_leaves_the_rest_of_the_turn_alone() {
-    let control = compose(FIX, "");
-    assert_eq!(
-        compose(FIX, "recovery").system_prompt,
-        control.system_prompt
-    );
-    assert_eq!(compose(FIX, "recovery").tools, control.tools);
-    // The lite tier has its own short prompt.
-    let class = classify_message(FIX);
-    assert_eq!(
-        compose_as(FIX, &class, "slim-prompt", true).system_prompt,
-        compose_as(FIX, &class, "", true).system_prompt
-    );
 }
 
 // ── recovery ──────────────────────────────────────────────────────────────
