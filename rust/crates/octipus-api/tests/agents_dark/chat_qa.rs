@@ -2210,7 +2210,14 @@ async fn a_lost_connection_neither_loses_the_answer_nor_repeats_the_turn() {
     assert_eq!(stale.0, StatusCode::CONFLICT, "{stale:?}");
     assert_eq!(stale.1["code"], "idempotency_interrupted");
     assert_eq!(calls(), 1);
-    // If the original is still alive its eventual answer wins.
+    // Restore the live heartbeat before testing a normal retry. Releasing
+    // the provider alone does not mean the answer has reached the database.
+    exec(
+        &pool,
+        "UPDATE kv_store SET expires_at = now() + interval '1 day'
+         WHERE key LIKE 'idempotency:chat:%'",
+    )
+    .await;
     gate.add_permits(9);
     let (status, reply) = keyed(&app, "alice", body).await;
     assert_eq!(status, StatusCode::OK, "{reply}");
