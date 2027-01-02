@@ -2432,7 +2432,7 @@ CREATE TABLE public.memories (
     agent_scope text,
     fact_type text NOT NULL,
     content text NOT NULL,
-    embedding public.vector NOT NULL,
+    embedding public.vector,
     embedding_version text NOT NULL,
     source_message_id uuid,
     confidence real DEFAULT 1.0 NOT NULL,

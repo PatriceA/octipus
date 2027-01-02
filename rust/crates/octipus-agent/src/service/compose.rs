@@ -2040,12 +2040,12 @@ mod tests {
             .collect();
         // Without a skill bundle the two bundle tools stay hidden.
         assert!(shown.iter().any(|name| name == "request_secret"));
-        assert_eq!(shown.len(), 14, "{shown:?}");
+        assert_eq!(shown.len(), 15, "{shown:?}");
         assert!(!shown.contains(&"read_skill_resource".to_owned()));
         let bundles = advertised_root_tools(&registered_root_tools(true, &[]), &["skill_bundles"]);
-        assert_eq!(bundles.len(), 16);
+        assert_eq!(bundles.len(), 17);
         assert!(
-            shown.contains(&"codemode".to_owned()) && !shown.contains(&"remember_this".to_owned())
+            shown.contains(&"codemode".to_owned()) && shown.contains(&"remember_this".to_owned())
         );
         let with_embedding =
             advertised_root_tools(&registered_root_tools(true, &[]), &["embedding"]);
@@ -2182,13 +2182,14 @@ mod tests {
         );
         // Node's lite general role prompt on a fresh install: 4147 chars,
         // 84 about propose_schedule, and 361 to name the everyday calls exactly.
+        // Text memory instructions add 68 chars on an install without vectors.
         let role = role_prompt(ROOT_ROLE, true).unwrap_or_default();
         let parts = split_base_prompt(&role, "r");
         let body = parts
             .last()
             .map(|p| without_off_modules(&p.text, &[], &[]))
             .unwrap_or_default();
-        assert_eq!(js_len(&body), 4147 + 84 + 361);
+        assert_eq!(js_len(&body), 4147 + 84 + 361 + 68);
     }
 
     #[test]

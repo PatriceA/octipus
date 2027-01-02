@@ -90,7 +90,8 @@ const SCHEDULE_OFFER_TOKENS: i64 = 21;
 // Lite request_secret schema and grouped tools (+641), shorter vault guidance (-11).
 pub(super) const VAULT_DRAFT_TOKENS: i64 = 630;
 // Lite general prompt (+90), `list_tools` with argument names (+7).
-pub(super) const NAMED_CALL_TOKENS: i64 = 97;
+// Without vectors the personal fact tool is visible (+412), with guidance (+17).
+pub(super) const NAMED_CALL_TOKENS: i64 = 97 + 412 + 17;
 
 // ── the scripted provider ──────────────────────────────────────────────
 

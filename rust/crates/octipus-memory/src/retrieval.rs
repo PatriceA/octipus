@@ -132,32 +132,45 @@ where
     let (Some(query), true) = (query, overflows) else {
         return Ok(first(&standing, take));
     };
-    let Some(embed) = embed else {
-        return Ok(first(&standing, take));
-    };
-
-    let relevant = match embed(query.to_owned()).await {
-        Ok(vector) => {
-            match retrieve_relevant(
-                db,
-                &vector,
-                &scope.access,
-                Some(RELEVANT_CANDIDATE_LIMIT.min(limit)),
-            )
-            .await
-            {
-                Ok(rows) => rows.into_iter().map(|r| r.row).collect(),
-                Err(err) => {
-                    tracing::debug!(%err, "memory relevance ranking skipped — falling back to access + recency");
-                    Vec::new()
+    let relevant = if let Some(embed) = embed {
+        match embed(query.to_owned()).await {
+            Ok(vector) => {
+                match retrieve_relevant(
+                    db,
+                    &vector,
+                    &scope.access,
+                    Some(RELEVANT_CANDIDATE_LIMIT.min(limit)),
+                )
+                .await
+                {
+                    Ok(rows) => rows.into_iter().map(|r| r.row).collect(),
+                    Err(err) => {
+                        tracing::debug!(%err, "memory relevance ranking skipped — falling back to access + recency");
+                        Vec::new()
+                    }
                 }
             }
+            Err(err) => {
+                tracing::debug!(%err, "memory relevance ranking skipped — falling back to access + recency");
+                Vec::new()
+            }
         }
-        Err(err) => {
-            tracing::debug!(%err, "memory relevance ranking skipped — falling back to access + recency");
-            Vec::new()
-        }
+    } else {
+        Vec::new()
     };
+    let lexical = crate::repository::matching_text(
+        db,
+        &scope.access,
+        query,
+        !relevant.is_empty(),
+        RELEVANT_CANDIDATE_LIMIT.min(limit),
+    )
+    .await
+    .unwrap_or_else(|err| {
+        tracing::warn!(%err,"Keyword ranking failed; retaining standing and vector matches");
+        Vec::new()
+    });
+    let relevant = interleave(&lexical, &relevant, take);
     if relevant.is_empty() {
         return Ok(first(&standing, take));
     }

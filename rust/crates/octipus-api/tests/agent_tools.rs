@@ -3815,3 +3815,60 @@ async fn login_draft_basic_checks_do_not_apply_to_a_website_login() {
             .contains("browser__fill_login")
     );
 }
+
+/// Only the chat lane exists. Ranking must find the old text fact even after
+/// recent, unrelated rows have pushed it outside the standing window.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn text_fact_survives_a_new_conversation_without_helper_models() {
+    let (pg, _url, pool) = common::start_pg().await;
+    let root = tempfile::tempdir().unwrap();
+    let fake=Fake::start(vec![json!({"content":"","tool_calls":[
+        call("real","remember_this",&json!({"fact":"Berlin invoices use cost centre 4711","fact_type":"workflow_note","quote":"I use cost centre 4711 for Berlin invoices"})),
+        call("false","remember_this",&json!({"fact":"The user works in Paris","fact_type":"profile","quote":"I work in Paris"}))
+    ]})]).await;
+    seed(&pool, &fake, root.path()).await;
+    exec(&pool, "DELETE FROM model_config WHERE name='embedder'").await;
+    let app = router(state(&pool));
+    let (status, body) = chat(&app, "I use cost centre 4711 for Berlin invoices.").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answers = tool_results(&fake.chats.lock().unwrap()[1]);
+    let stored: Value = serde_json::from_str(&answers["real"]).unwrap();
+    assert_eq!(stored["stored"], true, "{stored}");
+    let refused: Value = serde_json::from_str(&answers["false"]).unwrap();
+    assert_eq!(refused["stored"], false, "{refused}");
+    let new = "ffffffff-0000-4000-8000-000000000398";
+    exec(&pool,&format!("INSERT INTO sessions(id,user_id,workspace_id,channel_type,channel_id,kind) VALUES ('{new}','{ALICE}','{WS_A}','webchat','different','chat');
+        INSERT INTO memories(user_id,workspace_id,fact_type,content,embedding_version,access_count)
+        SELECT '{ALICE}','{WS_A}','profile','unrelated '||i,'text',99 FROM generate_series(1,40) i")).await;
+    let ask = async |msg: &str| {
+        let (status, body) = request(
+            &app,
+            "POST",
+            "/api/chat",
+            json!({"message":msg,"sessionId":new}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        fake.chats.lock().unwrap().last().unwrap()["messages"].to_string()
+    };
+    assert!(ask("Which cost centre for Berlin?").await.contains("4711"));
+    let id = stored["memory_id"].as_str().unwrap();
+    let (status, body) = request(&app, "DELETE", &format!("/api/memory/{id}"), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let matches = octipus_memory::repository::retrieve_top(
+        &pool,
+        &octipus_memory::repository::MemoryAccessScope {
+            user_id: ALICE.into(),
+            workspace_id: Some(WS_A.into()),
+            agent_scope: None,
+        },
+        Some(100),
+    )
+    .await
+    .unwrap();
+    assert!(!matches.iter().any(|r| r.id == id));
+    drop(app);
+    drop(fake);
+    pool.close().await;
+    drop(pg);
+}

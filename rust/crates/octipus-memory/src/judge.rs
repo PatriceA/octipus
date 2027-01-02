@@ -24,8 +24,8 @@ use crate::extractor::{CandidateFact, strip_fences};
 use crate::pii::filter_pii;
 use crate::quote_basis::{Verified, stored_quote};
 use crate::repository::{
-    MemoryAccessScope, NewMemoryRecord, ScoredMemory, add_new, mark_observed, search_similar,
-    soft_delete, supersede,
+    MemoryAccessScope, NewMemoryRecord, ScoredMemory, mark_observed, search_similar, soft_delete,
+    supersede,
 };
 use crate::text::{is_js_space, js_slice};
 
@@ -283,6 +283,50 @@ async fn embedding_model(db: &PgPool) -> Result<EmbeddingModel, Error> {
     })
 }
 
+/// Persist verified facts on an installation without embeddings. Never infer
+/// a replacement from word overlap alone. Users can retire a fact explicitly.
+///
+/// # Errors
+/// Returns database errors to the caller.
+pub async fn store_text(
+    db: &PgPool,
+    candidates: Vec<VerifiedFact>,
+    ctx: &JudgeContext,
+) -> Result<Vec<JudgeOutcome>, Error> {
+    let mut out = Vec::new();
+    for candidate in candidates.into_iter().map(redact_pii) {
+        let fact = &candidate.candidate;
+        let record = NewMemoryRecord {
+            user_id: ctx.user_id.clone(),
+            workspace_id: ctx.workspace_id.clone(),
+            agent_scope: ctx.agent_scope.clone(),
+            fact_type: fact.fact_type.clone(),
+            content: fact.content.clone(),
+            embedding_version: "text".to_owned(),
+            embedding: Vec::new(),
+            source_message_id: candidate.basis.source_message_ids.first().cloned(),
+            source_quote: Some(stored_quote(&candidate.basis.quote)),
+            kind: fact.kind.map(str::to_owned),
+            status: Some(candidate.status.to_owned()),
+            expires_at: fact.expires_at.and_then(iso),
+            confidence: Some(fact.confidence),
+            valid_until: None,
+        };
+        let memory_id = crate::repository::insert_once(db, &record).await?;
+        out.push(JudgeOutcome {
+            action: if memory_id.is_some() {
+                JudgeAction::Add
+            } else {
+                JudgeAction::Noop
+            },
+            candidate,
+            memory_id,
+            matched_against: None,
+        });
+    }
+    Ok(out)
+}
+
 /// `judgeAndApply`: decide and write each candidate, in order. Without
 /// `fail_on_error`, a failed embedding skips its candidate and a failed
 /// write drops its outcome (both logged); with it, either is returned.
@@ -370,7 +414,17 @@ async fn apply(
     candidate: &VerifiedFact,
 ) -> Result<(JudgeAction, Option<String>), Error> {
     match (action, closest) {
-        (JudgeAction::Add, _) => Ok((action, Some(add_new(db, record).await?.id))),
+        (JudgeAction::Add, _) => {
+            let id = crate::repository::insert_once(db, record).await?;
+            Ok((
+                if id.is_some() {
+                    action
+                } else {
+                    JudgeAction::Noop
+                },
+                id,
+            ))
+        }
         (JudgeAction::Update, Some(c)) => Ok((
             action,
             Some(supersede(db, &c.row.id, record, "superseded").await?.id),

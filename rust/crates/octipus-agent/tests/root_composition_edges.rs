@@ -80,7 +80,7 @@ fn lane_confidence_floor_is_inclusive_and_untrusted_numbers_use_heuristics() {
 }
 
 #[test]
-fn capability_filter_requires_embedding_and_does_not_mutate_registered_catalog() {
+fn personal_fact_tool_works_without_vectors_and_does_not_mutate_registered_catalog() {
     let registered = registered_root_tools(true, &[]);
     let before: Vec<_> = registered.iter().map(|t| t.name.clone()).collect();
     for capabilities in [
@@ -90,10 +90,7 @@ fn capability_filter_requires_embedding_and_does_not_mutate_registered_catalog()
         vec!["embedding", "embedding"],
     ] {
         let shown = advertised_root_tools(&registered, &capabilities);
-        assert_eq!(
-            shown.iter().any(|t| t.name == "remember_this"),
-            capabilities.contains(&"embedding")
-        );
+        assert!(shown.iter().any(|t| t.name == "remember_this"));
         assert!(shown.iter().any(|t| t.name == "codemode"));
         assert!(shown.iter().all(|t| !t.discover_only));
         assert!(shown.iter().all(|t| {
