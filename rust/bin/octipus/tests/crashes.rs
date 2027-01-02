@@ -197,6 +197,7 @@ async fn a_chat_goes_on_after_a_crash() {
             "Ring the bell",
             "The bell rang.",
             "Think for long",
+            "Octipus was restarted while I was working on this, so I did not finish it. Tell me to continue if you still need it.",
             "Wait in line",
             "Your turn came."
         ]
