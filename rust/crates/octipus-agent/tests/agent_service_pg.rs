@@ -292,6 +292,35 @@ fn offers_vault_drafts(messages: &mut [Value]) {
     rest["tokens"] = json!(564);
 }
 
+/// The prompt names the everyday calls with their arguments, and `list_tools`
+/// says it returns argument names.
+fn names_calls(messages: &mut [Value]) {
+    let c = messages
+        .iter_mut()
+        .find_map(|m| m.pointer_mut("/metadata/promptComposition"))
+        .unwrap();
+    let more = |v: &mut Value, n: i64| *v = json!(v.as_i64().unwrap() + n);
+    for total in ["tokens", "prefixTokens"] {
+        more(
+            &mut c["totals"][total],
+            super::agent_service::NAMED_CALL_TOKENS,
+        );
+    }
+    for (label, chars, tokens) in [
+        ("general role prompt (lite)", 361, 90),
+        ("list_tools", 27, 7),
+    ] {
+        let section = c["sections"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|s| s["label"] == label)
+            .unwrap();
+        more(&mut section["chars"], chars);
+        more(&mut section["tokens"], tokens);
+    }
+}
+
 #[tokio::test]
 async fn a_chat_send_turn_writes_nodes_rows() {
     let fx: Value = serde_json::from_str(
@@ -414,6 +443,7 @@ async fn a_chat_send_turn_writes_nodes_rows() {
     python_only_skill_scripts(&mut want);
     offers_schedules(&mut want);
     offers_vault_drafts(&mut want);
+    names_calls(&mut want);
     let registered = want
         .iter_mut()
         .find_map(|m| m.pointer_mut("/metadata/promptComposition/registeredToolCount"))

@@ -12478,6 +12478,10 @@
         "type": "string",
         "description": "Source text when source='text'"
        },
+       "name": {
+        "type": "string",
+        "description": "Name for the skill, e.g. the one the user gave it. Omit to have one chosen."
+       },
        "ref": {
         "type": "string",
         "description": "Trajectory run id when source='trajectory'"
@@ -12502,6 +12506,10 @@
        "content": {
         "type": "string",
         "description": "The source text when source='text'"
+       },
+       "name": {
+        "type": "string",
+        "description": "Name for the skill, e.g. the one the user gave it. Omit to have one chosen."
        },
        "ref": {
         "type": "string",

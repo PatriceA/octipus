@@ -666,6 +666,7 @@ async fn a_learned_skill_is_proposed_for_its_workspace() {
     let fake = Fake::start(vec![
         json!({"when": "DISTILL-MARK", "content": skill.to_string()}),
         json!({"when": "DISTILL-MARK", "content": skill.to_string()}),
+        json!({"when": "NAMED-MARK", "content": skill.to_string()}),
         json!({"when": "BROKEN-MARK", "status": 400}),
         json!({"when": "INCOMING", "content": merged.to_string()}),
     ])
@@ -703,15 +704,21 @@ async fn a_learned_skill_is_proposed_for_its_workspace() {
             .await
             .unwrap();
     assert_eq!(placed, [Some(WS_A.to_owned()), Some(WS_B.to_owned())]);
-    // A model that fails is a known outcome: an uncertain one would make the
-    // next call wait for a person.
+    // The caller's name wins over the model's. A model that fails is a known
+    // outcome: an uncertain one would make the next call wait for a person.
+    exec(&pool, "DELETE FROM skill_proposals").await;
     let run = executor(&state, turn()).await.unwrap();
-    let args = json!({"source": "text", "content": "BROKEN-MARK"});
-    let told = run("skill-distill__distill_skill", args)
-        .unwrap()
-        .await
-        .unwrap();
-    assert!(told.contains("model_error"), "{told}");
+    for (content, name, says) in [
+        ("NAMED-MARK", "greet-by-name", "greet-by-name"),
+        ("BROKEN-MARK", "", "model_error"),
+    ] {
+        let args = json!({"source": "text", "content": content, "name": name});
+        let told = run("skill-distill__distill_skill", args)
+            .unwrap()
+            .await
+            .unwrap();
+        assert!(told.contains(says), "{told}");
+    }
     let open: i64 =
         sqlx::query_scalar("SELECT count(*) FROM tool_actions WHERE status <> 'completed'")
             .fetch_one(&pool)

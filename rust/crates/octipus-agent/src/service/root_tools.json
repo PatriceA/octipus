@@ -6706,6 +6706,10 @@
       "type": "string",
       "description": "The source text when source='text'"
      },
+     "name": {
+      "type": "string",
+      "description": "Name for the skill, e.g. the one the user gave it. Omit to have one chosen."
+     },
      "ref": {
       "type": "string",
       "description": "A trajectory run id when source='trajectory'"
@@ -7018,7 +7022,7 @@
   "discovery": [
    {
     "name": "list_tools",
-    "description": "List all tools available to you, including tools already shown. Returns each tool name and a one-line description (no parameters). Pass an optional `query` describing what you want to do to get the most relevant tools ranked first (recommended when the list is long). Call describe_tool with a name to get its parameter schema before using it, then call the tool directly by its name.",
+    "description": "List all tools available to you, including tools already shown. Returns each tool's name, argument names (`?` marks an optional one) and description. Pass an optional `query` describing what you want to do to get the most relevant tools ranked first (recommended when the list is long). Then call the tool directly by its name. Call describe_tool first only when the argument names do not tell you what to send.",
     "parameters": {
      "type": "object",
      "properties": {
@@ -7446,7 +7450,7 @@
   "discovery": [
    {
     "name": "list_tools",
-    "description": "List all tools available to you, including tools already shown. Returns each tool name and a one-line description (no parameters). Pass an optional `query` describing what you want to do to get the most relevant tools ranked first (recommended when the list is long). Call describe_tool with a name to get its parameter schema before using it, then call the tool directly by its name.",
+    "description": "List all tools available to you, including tools already shown. Returns each tool's name, argument names (`?` marks an optional one) and description. Pass an optional `query` describing what you want to do to get the most relevant tools ranked first (recommended when the list is long). Then call the tool directly by its name. Call describe_tool first only when the argument names do not tell you what to send.",
     "parameters": {
      "type": "object",
      "properties": {

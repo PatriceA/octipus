@@ -638,16 +638,30 @@ const DIRECT_TOOLS: [&str; 6] = [
     "shell__run",
 ];
 
+/// What "remember this" and "save this as a skill" need, which can follow any
+/// message. Looking them up doubled the model calls of a small model; their
+/// schemas are about 670 cached tokens. The root's only.
+const MEMORY_TOOLS: [&str; 4] = [
+    "notes__write_note",
+    "notes__list_notes",
+    "notes__read_note",
+    "skill-distill__distill_skill",
+];
+
+fn named(registered: &[CatalogTool], names: &[&str]) -> Vec<CatalogTool> {
+    names
+        .iter()
+        .filter_map(|name| registered.iter().find(|t| t.name == *name))
+        .cloned()
+        .collect()
+}
+
 /// The file and shell tools among `registered`. Every model is shown them next
 /// to codemode, except a CLI agent, which has its own: finding them first cost
 /// several calls per task, their schemas are about 1000 cached tokens.
 #[must_use]
 pub fn direct_tools(registered: &[CatalogTool]) -> Vec<CatalogTool> {
-    DIRECT_TOOLS
-        .iter()
-        .filter_map(|name| registered.iter().find(|t| t.name == *name))
-        .cloned()
-        .collect()
+    named(registered, &DIRECT_TOOLS)
 }
 
 /// How this turn reaches files and commands: the [`direct_tools`] it is shown,
@@ -1101,6 +1115,7 @@ pub fn compose_root(input: &ComposeInput<'_>) -> ComposedRoot {
         let mut shown = advertised_root_tools(&registered, input.capabilities);
         if !input.cli {
             shown.extend(direct_tools(&registered));
+            shown.extend(named(&registered, &MEMORY_TOOLS));
         }
         shown
     };
@@ -2166,14 +2181,14 @@ mod tests {
             ""
         );
         // Node's lite general role prompt on a fresh install: 4147 chars,
-        // and 84 about propose_schedule.
+        // 84 about propose_schedule, and 361 to name the everyday calls exactly.
         let role = role_prompt(ROOT_ROLE, true).unwrap_or_default();
         let parts = split_base_prompt(&role, "r");
         let body = parts
             .last()
             .map(|p| without_off_modules(&p.text, &[], &[]))
             .unwrap_or_default();
-        assert_eq!(js_len(&body), 4147 + 84);
+        assert_eq!(js_len(&body), 4147 + 84 + 361);
     }
 
     #[test]

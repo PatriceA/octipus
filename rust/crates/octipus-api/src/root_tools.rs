@@ -397,10 +397,28 @@ async fn mcp_section(caller: &Caller) -> Value {
     )
 }
 
+/// The argument names of a tool, the required ones first: `title, body?, id?`.
+/// Most calls need no more, which saves the `describe_tool` round.
+fn arguments(schema: &Value) -> String {
+    let required = |name: &str| {
+        schema["required"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|r| r == name))
+    };
+    let (mut first, rest): (Vec<String>, Vec<String>) = schema["properties"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .partition(|name| required(name));
+    first.extend(rest.into_iter().map(|name| format!("{name}?")));
+    first.join(", ")
+}
+
 async fn list_tools(caller: &Caller, args: &Value) -> Result<String, String> {
     let started = std::time::Instant::now();
-    let all: Vec<ToolSummary> = offered(caller)
-        .await
+    let tools = offered(caller).await;
+    let all: Vec<ToolSummary> = tools
         .iter()
         .map(|t| ToolSummary {
             name: t.name.clone(),
@@ -417,6 +435,16 @@ async fn list_tools(caller: &Caller, args: &Value) -> Result<String, String> {
     };
     let shown = if ranked.is_empty() { all } else { ranked };
     let ranking = started.elapsed().saturating_sub(registry);
+    let shown: Vec<Value> = shown
+        .iter()
+        .map(|s| {
+            let args = tools
+                .iter()
+                .find(|t| t.name == s.name)
+                .map_or_else(String::new, |t| arguments(&t.parameters));
+            json!({ "name": s.name, "arguments": args, "description": s.description })
+        })
+        .collect();
     let out = serde_json::to_string(&shown).map_err(|e| e.to_string())?;
     if let Some(log) = turn_log(caller) {
         let serialization = started.elapsed().saturating_sub(registry + ranking);
@@ -1450,6 +1478,14 @@ mod pg_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arguments_list_the_required_names_first() {
+        let schema =
+            json!({ "properties": { "id": {}, "title": {}, "body": {} }, "required": ["title"] });
+        assert_eq!(arguments(&schema), "title, id?, body?");
+        assert_eq!(arguments(&json!({ "type": "object" })), "");
+    }
 
     #[test]
     fn standalone_web_names_require_the_role_and_vision_capability() {
