@@ -632,3 +632,10 @@ test('the portrait follows the device character even with a custom Persona', asy
   const portrait = page.getByRole('region', { name: 'Companion' }).locator('header img');
   await expect(portrait).toHaveAttribute('data-character', 'pebble');
 });
+
+test('project Companion opens an allowed settings destination without dispatching a turn', async ({ authenticatedPage: page }) => {
+  await open(page);
+  await box(page).fill('show me my vault');
+  await sendButton(page).click();
+  await expect(page).toHaveURL(/\/secrets/);
+});

@@ -25,6 +25,7 @@ export const helpTopics: readonly HelpTopic[] = [
       'Open Sessions in the workspace where you did the work. Choose New session for a new request, or search for a word from an earlier conversation.',
       'If you can start a session, give the request a clear deliverable. For a draft, name the audience, provide the source material, and say whether to prepare a draft or take an action.',
       'Reopen the same session to continue reviewing its messages and files.',
+      'Ask Companion to open a page by its launcher name. Try “Open Appearance” or “Show me my configured models”. The page opens for you without sending its contents to Companion.',
       'If a protected conversation needs a local model you do not have, choose Start fresh. In Companion, choose New request to keep its tools and goals. Earlier messages stay in Sessions. Leave protected details out of the new chat.',
     ],
     example: 'Draft a short update for the team using the notes below. List any open questions and leave the update here for review.',

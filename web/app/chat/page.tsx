@@ -1,5 +1,6 @@
 'use client';
 
+import { useCompanionPage } from '@/components/companion/open-page';
 import '@/components/chat/session-presentation.css';
 import { EnvironmentSelector } from '@/components/chat/environment-selector';
 import { isStoredMessageId, reconcileChatMessages } from '../../../src/shared/chat-reconciliation';
@@ -279,6 +280,7 @@ export default function ChatPage() {
   const paneVisible = useChatWindowVisible();
   const workspaceId = activeWorkspace?.id ?? null;
   const router = useRouter();
+  const openCompanionPage = useCompanionPage();
   const queryClient = useQueryClient();
   const list = useLauncherSessions(workspaceId, !remoteWorkspace);
   const isSidePane = !!useContext(PaneNavigation);
@@ -2507,6 +2509,8 @@ export default function ChatPage() {
       cancelSend();
       return;
     }
+    if (sid === companionSessionId && !attachments?.length && !options?.inlineUiAction &&
+        !options?.inlineUiProvenance && !options?.followUp && openCompanionPage(userInput)) return;
     // `/btw <question>` is answered beside the conversation and starts no turn.
     const aside = /^\/btw(?:\s+([\s\S]*))?$/.exec(userInput);
     if (aside) {

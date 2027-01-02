@@ -9,6 +9,8 @@ labels reflect blast radius, not contract guarantees.
 
 ### Companion
 
+- Ask Companion to open a workspace page by its launcher name, including settings and installed apps. “Show me my configured models” opens Models directly without sending a chat turn or sharing page contents with the agent.
+
 - Read 40 recent messages in a larger floating chat with a separate scrolling history and a shortcut to the latest reply. The device picker now offers Pebble, Inky and Pip. Saved appearance users move to Pebble and keep their shared Persona artwork.
 
 ### Secrets
