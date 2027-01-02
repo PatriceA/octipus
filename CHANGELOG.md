@@ -15,6 +15,10 @@ labels reflect blast radius, not contract guarantees.
 
 - Find provider keys and chat tokens by name. Saved connections now use compact rows with a single masked editor for adding or replacing a credential.
 
+### Session activity
+
+- A running chat shows a tinted activity bar with a moving signal and the current step when available. Pause the animation independently of the work, or use reduced motion. Newly arrived replies show a brief checkmark.
+
 ### Internet and browser
 
 - Read text from the first 50 pages of public PDF links up to 4 MiB. Direct installations need Poppler for PDFs. The Docker image already includes it.

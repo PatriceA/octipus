@@ -84,3 +84,36 @@ test('preview reviews a verified direct session outside the list and keeps an em
   await expect(strip.getByRole('button', { name: 'Review request' })).toBeVisible();
   await expect(page.getByText('Inspect the draft', { exact: true })).toBeVisible();
 });
+
+test('quiet work stays visible until a request, a wait or a reply takes its place', async ({ authenticatedPage: page }) => {
+  const gateway = await stubGateway(page);
+  await page.goto('/chat?session=sess-1');
+  await expect.poll(() => gateway.subscribed()).toBeGreaterThan(0);
+  const strip = page.getByRole('region', { name: 'Chat activity' });
+  const input = page.getByPlaceholder('Send a message or change direction...');
+  await input.fill('Check the quarterly report');
+  await input.press('Enter');
+  const signal = strip.getByRole('button', { name: 'Pause work animation' });
+  await expect(signal).toBeVisible();
+  expect(await signal.evaluate(node => node.getAnimations({ subtree: true }).length)).toBeGreaterThan(0);
+  await signal.click();
+  const resume = strip.getByRole('button', { name: 'Resume work animation' });
+  await expect.poll(() => resume.evaluate(node => node.getAnimations({ subtree: true }).every(a => a.playState === 'paused'))).toBe(true);
+  await resume.click();
+  gateway.event('agent.spawned', { agentId: 'researcher', role: 'research', model: 'test-model' }, 'sess-1');
+  gateway.event('agent.action', { agentId: 'researcher', toolCalls: [{ id: 'tool-1', name: 'read_file', title: 'Read project brief' }] }, 'sess-1');
+  await expect(strip.getByText('Read project brief')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(signal).toBeInViewport();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(signal).toBeHidden();
+  await expect(strip.getByRole('status')).toContainText('Working');
+  expect(await strip.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  gateway.event('agent.blocked', { agentId: 'researcher', reason: 'waiting for a child' }, 'sess-1');
+  await expect(signal).toHaveCount(0);
+  gateway.event('agent.completed', { agentId: 'researcher', status: 'completed' }, 'sess-1');
+  gateway.event('chat.response', { response: { response: 'Here are the totals.' } }, 'sess-1');
+  await expect(page.getByText('Reply received', { exact: true })).toBeVisible();
+  await expect(strip.getByRole('status')).toHaveCount(0);
+});

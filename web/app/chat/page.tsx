@@ -2996,6 +2996,7 @@ export default function ChatPage() {
             sessionId={activeSessionId}
             connected={connectionStatus === 'connected'}
             loading={isLoading}
+            statusMessage={statusMessage}
             listening={voiceActive && realtime.state === 'listening'}
             agents={trackedAgents}
             activity={activityBySession[activeSessionId]}
